@@ -123,32 +123,46 @@ html, body, button, input, select {
 /* ============================================================
  * 3. 主 chrome —— index.html
  * ============================================================ */
+/* Chrome 原生窗口框：标签栏比工具栏深一档，激活标签白底与工具栏连成一体 */
 #tabstrip {
-  background: var(--chrome);
+  background: color-mix(in srgb, var(--chrome) 86%, var(--text) 14%);
   padding: 5px 4px 0 8px;
+  gap: 0;
+  align-items: flex-end;
 }
-#toolbar { gap: 7px; }
+#toolbar {
+  gap: 7px;
+  background: var(--chrome-active);
+}
+#bookmarkbar:not(.hidden) { background: var(--chrome-active); }
+#tabs { gap: 0; align-items: flex-end; }
 
 #ws-pill { border-radius: var(--r-md); transition: background .15s var(--ease); }
 #ws-pill .brand { width: 19px; height: 19px; }
 #ws-pill .chevron { width: 11px; height: 11px; }
 
-/* 标签：安静卡片（默认）。无扫光、无发光底边、无强制字重变化。
-   ::before/::after 被拖拽指示器占用，任何装饰都不走伪元素。 */
+/* 标签：Chrome 原生式——上方圆角、底部直角，激活态白底与工具栏咬合。
+   无阴影、无发光、无彩色底边；相邻标签用 1px 竖分隔线区分。 */
 .tab {
-  height: 30px;
-  border-radius: var(--r-md);
+  height: calc(var(--tab-h) - 5px);
+  border-radius: 8px 8px 0 0;
   font-size: var(--ui-font, 13px);
   letter-spacing: .1px;
   background-color: transparent;
-  transition: background-color .13s var(--ease), color .13s var(--ease), box-shadow .13s var(--ease);
+  box-shadow: none;
+  border-left: 1px solid var(--divider);
+  transition: background-color .13s var(--ease), color .13s var(--ease);
 }
+.tab:first-child { border-left-color: transparent; }
 .tab:hover { background-color: var(--chrome-hover); color: var(--text); }
 .tab.active {
   background-color: var(--chrome-active);
   color: var(--text);
-  box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 0 0 1px var(--divider);
+  box-shadow: none;
+  border-left-color: transparent;
 }
+.tab.active + .tab,
+.tab:hover + .tab { border-left-color: transparent; }
 .tab.selected { box-shadow: inset 0 0 0 2px var(--text-2); }
 .tab-fav { border-radius: var(--r-xs); box-shadow: inset 0 0 0 1px var(--divider); }
 .tab-fav img { border-radius: 3px; }
@@ -163,19 +177,9 @@ html, body, button, input, select {
 /* ---------- 标签形态  data-tabstyle ---------- */
 /* A. chrome —— Chrome / Edge 原生式：上方圆角、下方直角与工具栏咬合，
       激活态用明度差 + 细分隔线，完全不用强调色发光 */
+/* A. chrome（默认形态）—— 即上方基础规则：上方圆角 + 底部直角 + 与工具栏咬合 */
 :root[data-tabstyle="chrome"] #tabstrip { padding-bottom: 0; }
-:root[data-tabstyle="chrome"] .tab {
-  border-radius: 8px 8px 0 0;
-  box-shadow: none;
-}
-:root[data-tabstyle="chrome"] .tab:hover { background: var(--chrome-hover); }
-:root[data-tabstyle="chrome"] .tab.active {
-  background: var(--chrome-active);
-  box-shadow: -1px 0 0 var(--divider), 1px 0 0 var(--divider);
-}
-:root[data-tabstyle="chrome"] .tab.selected {
-  box-shadow: -1px 0 0 var(--divider), 1px 0 0 var(--divider);
-}
+:root[data-tabstyle="chrome"] .tab { border-radius: 8px 8px 0 0; }
 
 /* B. underline —— 下划线式（Safari / Firefox 紧凑）：无卡片底，
       激活态只有一条中性色下划线 */
@@ -185,6 +189,7 @@ html, body, button, input, select {
   border-radius: 0;
   box-shadow: none;
   color: var(--text-dim);
+  border-left-color: transparent;
 }
 :root[data-tabstyle="underline"] .tab:hover { background: var(--chrome-hover); color: var(--text-2); }
 :root[data-tabstyle="underline"] .tab.active {
@@ -199,6 +204,7 @@ html, body, button, input, select {
 :root[data-tabstyle="pill"] .tab {
   border-radius: var(--r-pill);
   box-shadow: none;
+  border-left-color: transparent;
   padding-left: 12px;
   padding-right: 10px;
 }
@@ -207,10 +213,17 @@ html, body, button, input, select {
   box-shadow: 0 0 0 1px var(--divider);
 }
 
-/* D. quiet —— 安静卡片（默认态，见上方基础规则），此处仅显式声明便于切换 */
+/* D. quiet —— 安静卡片：独立圆角卡片，无分隔线 */
 :root[data-tabstyle="quiet"] .tab {
   border-radius: var(--r-md);
+  border-left-color: transparent;
 }
+:root[data-tabstyle="quiet"] .tab.active { box-shadow: 0 1px 2px rgba(16,24,40,.06), 0 0 0 1px var(--divider); }
+
+/* 非 chrome 形态统一取消竖分隔线与贴底高度 */
+:root[data-tabstyle="underline"] .tab,
+:root[data-tabstyle="pill"] .tab,
+:root[data-tabstyle="quiet"] .tab { height: 30px; }
 
 .strip-ic, .win-controls button, #toolbar button {
   border-radius: var(--r-md);
@@ -962,3 +975,16 @@ html.dark {
   --fx-state: color-mix(in srgb, var(--text-dim) 10%, transparent) !important;
   --fx-deco:  transparent !important;
 }
+
+/* ---------- 10. Chrome 原生窗口框（统一约束） ----------
+ * 任何皮肤都不得改标签栏底色或加底部横线：
+ * 激活标签必须与工具栏同底无缝，靠明度层次而非描边区分。
+ */
+:root[data-skin]:not([data-vertical="1"]) #tabstrip {
+  background: color-mix(in srgb, var(--chrome) 86%, var(--text) 14%);
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+:root[data-skin] #toolbar { background: var(--chrome-active); }
+:root[data-skin] .tab.active { background-color: var(--chrome-active); }
+:root[data-vertical="1"] .tab { border-left-color: transparent; }

@@ -211,13 +211,39 @@ svg { display: none; }
 }
 .skin-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
 .skin-card.active { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); font-weight: 600; }
+/* 风格预览：与主题卡同一视觉语言——迷你窗口（标签栏 + 激活标签 + 地址栏 + 内容条 + 强调色点），
+   颜色取该皮肤的真实 token，做到“所见即所得” */
 .sk-prev {
-  width: 100%; height: 34px; border-radius: 6px; border: 1px solid var(--border);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--pv) 82%, #fff) 0 50%, color-mix(in srgb, var(--pv) 55%, #0b1220) 50% 100%);
-  position: relative; overflow: hidden;
+  width: 100%; height: 40px; border-radius: 7px; border: 1px solid var(--border);
+  background: var(--pv-bg, #fff); position: relative; overflow: hidden;
 }
-.sk-prev::before { content: ''; position: absolute; left: 5px; right: 5px; top: 5px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.8); }
-.sk-prev::after { content: ''; position: absolute; left: 5px; right: 12px; bottom: 6px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.55); }
+.sk-prev .pv-bar {
+  position: absolute; left: 0; right: 0; top: 0; height: 12px;
+  background: var(--pv-chrome, #eef2f6);
+}
+/* 标签栏统一压深一档，让“标签栏 / 内容区”的层次在任何皮肤下都看得见 */
+.sk-prev .pv-bar::before {
+  content: ''; position: absolute; inset: 0;
+  background: rgba(15, 23, 42, .07);
+}
+.sk-prev .pv-bar::after {
+  content: ''; position: absolute; left: 5px; top: 4px;
+  width: 26px; height: 8px; border-radius: 3px 3px 0 0;
+  background: var(--pv-bg, #fff);
+}
+.sk-prev .pv-field {
+  position: absolute; left: 5px; right: 5px; top: 16px; height: 7px;
+  border-radius: 3px; background: var(--pv-line, #dfe4ea); opacity: .85;
+}
+/* 内容条用该皮肤的强调色，13 套预览一眼可分 */
+.sk-prev .pv-line {
+  position: absolute; left: 5px; width: 46%; top: 27px; height: 5px;
+  border-radius: 3px; background: var(--pv, #10b981); opacity: .6;
+}
+.sk-prev .pv-dot {
+  position: absolute; right: 6px; top: 17px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--pv, #10b981);
+}
 .skin-note { font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 0 18px 16px; }
 .bg-grid { display: flex; gap: 12px; padding: 4px 18px 16px; flex-wrap: wrap; }
 .bg-card {
@@ -627,19 +653,19 @@ kbd {
       <div class="card">
         <div class="card-title">界面风格 <span class="skin-tip">13 套 · 点击即时应用到所有窗口</span></div>
         <div class="skin-grid" id="skin-grid">
-          <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6"><span class="sk-prev"></span>静谧极光</button>
-          <button class="skin-card" data-skin="fluent" style="--pv:#8a97a8"><span class="sk-prev"></span>原生质感</button>
-          <button class="skin-card" data-skin="arc" style="--pv:#a78bfa"><span class="sk-prev"></span>Arc 流动</button>
-          <button class="skin-card" data-skin="ink" style="--pv:#374151"><span class="sk-prev"></span>素墨极简</button>
-          <button class="skin-card active" data-skin="grid" style="--pv:#10b981"><span class="sk-prev"></span>终端网格</button>
-          <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1"><span class="sk-prev"></span>Safari 通透</button>
-          <button class="skin-card" data-skin="notion" style="--pv:#a8a29e"><span class="sk-prev"></span>Notion 纸张</button>
-          <button class="skin-card" data-skin="linear" style="--pv:#5e6ad2"><span class="sk-prev"></span>Linear 精密</button>
-          <button class="skin-card" data-skin="carbon" style="--pv:#525a66"><span class="sk-prev"></span>Carbon 锐利</button>
-          <button class="skin-card" data-skin="vscode" style="--pv:#3b82f6"><span class="sk-prev"></span>VS Code</button>
-          <button class="skin-card" data-skin="github" style="--pv:#6e7681"><span class="sk-prev"></span>GitHub 极简</button>
-          <button class="skin-card" data-skin="nord" style="--pv:#88c0d0"><span class="sk-prev"></span>Nord 极地</button>
-          <button class="skin-card" data-skin="dracula" style="--pv:#bd93f9"><span class="sk-prev"></span>Dracula 紫调</button>
+          <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6;--pv-bg:#ffffff;--pv-chrome:#eef4f4;--pv-line:#dde5e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>静谧极光</button>
+          <button class="skin-card" data-skin="fluent" style="--pv:#8a97a8;--pv-bg:#ffffff;--pv-chrome:#f2f4f7;--pv-line:#e2e6ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>原生质感</button>
+          <button class="skin-card" data-skin="arc" style="--pv:#a78bfa;--pv-bg:#fdfbff;--pv-chrome:#f3edfb;--pv-line:#e5dcf5"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Arc 流动</button>
+          <button class="skin-card" data-skin="ink" style="--pv:#374151;--pv-bg:#ffffff;--pv-chrome:#f6f6f6;--pv-line:#e4e4e4"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>素墨极简</button>
+          <button class="skin-card active" data-skin="grid" style="--pv:#10b981;--pv-bg:#ffffff;--pv-chrome:#eef3f1;--pv-line:#dbe5e1"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>终端网格</button>
+          <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1;--pv-bg:#ffffff;--pv-chrome:#f4f6f9;--pv-line:#e0e6ee"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Safari 通透</button>
+          <button class="skin-card" data-skin="notion" style="--pv:#a8a29e;--pv-bg:#ffffff;--pv-chrome:#f5f4f0;--pv-line:#e6e3dc"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Notion 纸张</button>
+          <button class="skin-card" data-skin="linear" style="--pv:#5e6ad2;--pv-bg:#ffffff;--pv-chrome:#f1f2f7;--pv-line:#dfe1ea"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Linear 精密</button>
+          <button class="skin-card" data-skin="carbon" style="--pv:#525a66;--pv-bg:#ffffff;--pv-chrome:#eff0f2;--pv-line:#dcdee2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Carbon 锐利</button>
+          <button class="skin-card" data-skin="vscode" style="--pv:#3b82f6;--pv-bg:#ffffff;--pv-chrome:#f3f3f3;--pv-line:#e2e2e2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>VS Code</button>
+          <button class="skin-card" data-skin="github" style="--pv:#6e7681;--pv-bg:#ffffff;--pv-chrome:#f3f5f8;--pv-line:#dfe3e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>GitHub 极简</button>
+          <button class="skin-card" data-skin="nord" style="--pv:#88c0d0;--pv-bg:#ffffff;--pv-chrome:#eef1f6;--pv-line:#dde3ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Nord 极地</button>
+          <button class="skin-card" data-skin="dracula" style="--pv:#bd93f9;--pv-bg:#fdfcf7;--pv-chrome:#f4effa;--pv-line:#e6ddf2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Dracula 紫调</button>
         </div>
         <p class="skin-note">明暗由上方「主题」独立控制；13 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
       </div>

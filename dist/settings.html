@@ -5,7 +5,7 @@
 <title>设置 - Trawl</title>
 <style>
 :root {
-  --accent: #10b981; --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent: #10b981; --accent-soft: color-mix(in srgb, var(--text-2) 10%, transparent);
   --bg: #f5f7f9; --panel: #ffffff; --border: #e6eaee; --border-strong: #d6dde3;
   --text: #1f2937; --text-2: #5a6672; --text-3: #6b7785;
   --hover: #f1f5f7; --shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.06);
@@ -64,7 +64,7 @@ svg { display: none; }
   padding: 0 14px 0 34px; font-family: inherit; font-size: 12px;
   outline: none; transition: border-color .15s ease, box-shadow .15s ease;
 }
-#set-search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+#set-search:focus { border-color: var(--text-2); box-shadow: none; }
 #set-search::placeholder { color: var(--text-3); }
 
 /* ---------- 左侧导航 ---------- */
@@ -92,7 +92,7 @@ svg { display: none; }
   transition: background .12s ease, color .12s ease;
 }
 .nav-item:hover { background: var(--hover); color: var(--text); }
-.nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.nav-item.active { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); font-weight: 600; }
 .nav-item.active .ic { stroke-width: 2; }
 .nav-item .ext-mark { margin-left: auto; color: var(--text-3); font-size: 11px; }
 .nav-item.hidden-by-search { display: none; }
@@ -175,7 +175,7 @@ svg { display: none; }
   align-items: flex-start;
 }
 .theme-card:hover { border-color: var(--border-strong); }
-.theme-card.active { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.theme-card.active { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); font-weight: 600; }
 .theme-card .preview {
   width: 100%; height: 62px; border-radius: 7px;
   border: 1px solid var(--border); overflow: hidden;
@@ -198,7 +198,27 @@ svg { display: none; }
   border: 2px solid transparent; background: var(--c);
   cursor: pointer; position: relative;
 }
-.accent-dot.active { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--c); }
+.accent-dot.active { border-color: var(--text-2); box-shadow: none; }
+
+/* 界面风格（皮肤） */
+.skin-tip { font-size: 11px; font-weight: 400; color: var(--text-3); margin-left: 6px; }
+.skin-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(98px, 1fr)); gap: 10px; padding: 4px 18px 12px; }
+.skin-card {
+  border: 1.5px solid var(--border); border-radius: 10px; background: var(--panel);
+  color: var(--text-2); font-family: inherit; font-size: 11px; cursor: pointer;
+  padding: 9px 6px 8px; display: flex; flex-direction: column; align-items: center; gap: 7px;
+  transition: border-color .14s, color .14s, transform .14s;
+}
+.skin-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.skin-card.active { background: color-mix(in srgb, var(--text) 16%, transparent); color: var(--text); font-weight: 600; }
+.sk-prev {
+  width: 100%; height: 34px; border-radius: 6px; border: 1px solid var(--border);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--pv) 82%, #fff) 0 50%, color-mix(in srgb, var(--pv) 55%, #0b1220) 50% 100%);
+  position: relative; overflow: hidden;
+}
+.sk-prev::before { content: ''; position: absolute; left: 5px; right: 5px; top: 5px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.8); }
+.sk-prev::after { content: ''; position: absolute; left: 5px; right: 12px; bottom: 6px; height: 5px; border-radius: 3px; background: rgba(255,255,255,.55); }
+.skin-note { font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 0 18px 16px; }
 .bg-grid { display: flex; gap: 12px; padding: 4px 18px 16px; flex-wrap: wrap; }
 .bg-card {
   width: 108px; height: 76px; border-radius: 11px;
@@ -217,7 +237,7 @@ svg { display: none; }
   padding: 4px 0; background: rgba(255,255,255,.86); color: #3c4650;
 }
 .bg-card.dark em { background: rgba(21,24,29,.86); color: #cbd2da; }
-.bg-card.active { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.bg-card.active em { background: var(--border-strong); color: var(--text); font-weight: 600; }
 
 /* 搜索引擎 */
 .engine-row {
@@ -419,6 +439,8 @@ kbd {
 /* 键盘焦点可见 */
 :focus-visible { outline: 2px solid var(--accent-deep, var(--accent)); outline-offset: 1px; }
 </style>
+<link rel="stylesheet" href="theme.css">
+<script src="skin.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -596,7 +618,30 @@ kbd {
           <button class="accent-dot" data-accent="blue" style="--c:#3b82f6" title="蓝"></button>
           <button class="accent-dot" data-accent="purple" style="--c:#8b5cf6" title="紫"></button>
           <button class="accent-dot" data-accent="orange" style="--c:#f59e0b" title="橙"></button>
+          <button class="accent-dot" data-accent="teal" style="--c:#14b8a6" title="青碧"></button>
+          <button class="accent-dot" data-accent="rose" style="--c:#f43f5e" title="玫红"></button>
+          <button class="accent-dot" data-accent="indigo" style="--c:#6366f1" title="靛蓝"></button>
+          <button class="accent-dot" data-accent="lime" style="--c:#65a30d" title="青柠"></button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-title">界面风格 <span class="skin-tip">13 套 · 点击即时应用到所有窗口</span></div>
+        <div class="skin-grid" id="skin-grid">
+          <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6"><span class="sk-prev"></span>静谧极光</button>
+          <button class="skin-card" data-skin="fluent" style="--pv:#8a97a8"><span class="sk-prev"></span>原生质感</button>
+          <button class="skin-card" data-skin="arc" style="--pv:#a78bfa"><span class="sk-prev"></span>Arc 流动</button>
+          <button class="skin-card" data-skin="ink" style="--pv:#374151"><span class="sk-prev"></span>素墨极简</button>
+          <button class="skin-card active" data-skin="grid" style="--pv:#10b981"><span class="sk-prev"></span>终端网格</button>
+          <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1"><span class="sk-prev"></span>Safari 通透</button>
+          <button class="skin-card" data-skin="notion" style="--pv:#a8a29e"><span class="sk-prev"></span>Notion 纸张</button>
+          <button class="skin-card" data-skin="linear" style="--pv:#5e6ad2"><span class="sk-prev"></span>Linear 精密</button>
+          <button class="skin-card" data-skin="carbon" style="--pv:#525a66"><span class="sk-prev"></span>Carbon 锐利</button>
+          <button class="skin-card" data-skin="vscode" style="--pv:#3b82f6"><span class="sk-prev"></span>VS Code</button>
+          <button class="skin-card" data-skin="github" style="--pv:#6e7681"><span class="sk-prev"></span>GitHub 极简</button>
+          <button class="skin-card" data-skin="nord" style="--pv:#88c0d0"><span class="sk-prev"></span>Nord 极地</button>
+          <button class="skin-card" data-skin="dracula" style="--pv:#bd93f9"><span class="sk-prev"></span>Dracula 紫调</button>
+        </div>
+        <p class="skin-note">明暗由上方「主题」独立控制；13 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
       </div>
       <div class="card">
         <div class="card-title">新标签页背景</div>
@@ -878,7 +923,7 @@ kbd {
       <div class="head"><h1>重置设置</h1><p>把全部选项恢复到出厂状态，不会删除书签、历史与标签页。</p></div>
       <div class="card">
         <div class="row first">
-          <div class="info"><div class="t">恢复默认设置</div><div class="d">主题回到浅色、强调色回到青绿、界面密度回到标准，所有开关恢复初值。</div></div>
+          <div class="info"><div class="t">恢复默认设置</div><div class="d">主题回到浅色、强调色回到青绿、界面风格回到终端网格、界面密度回到标准，所有开关恢复初值。</div></div>
           <button class="btn-ghost" id="btn-reset">重置设置</button>
         </div>
       </div>
@@ -1043,6 +1088,7 @@ function resolvedTheme() {
   return t;
 }
 function applyTheme() {
+  // 明暗只由主题决定；皮肤不参与，也不回写 S.theme
   document.documentElement.dataset.theme = resolvedTheme();
   document.documentElement.dataset.accent = S.accent || 'green';
 }
@@ -1050,6 +1096,9 @@ function applyTheme() {
 function paintChoice() {
   document.querySelectorAll('.theme-card').forEach(b => b.classList.toggle('active', b.dataset.theme === (S.theme || 'light')));
   document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === (S.accent || 'green')));
+  // 皮肤高亮跟随皮肤引擎的当前值（localStorage 为真相源，跨窗口一致）
+  const curSkin = (window.TrawlSkin && TrawlSkin.get()) || 'grid';
+  document.querySelectorAll('#skin-grid .skin-card').forEach(b => b.classList.toggle('active', b.dataset.skin === curSkin));
   document.querySelectorAll('#bg-grid .bg-card').forEach(b => b.classList.toggle('active', b.dataset.v === (S.newtabBg || 'plain')));
   document.querySelectorAll('.seg').forEach(seg => {
     const key = seg.dataset.key;
@@ -1294,11 +1343,29 @@ function armButton(btn, label, action) {
 
 /* ---------- 事件绑定 ---------- */
 document.querySelectorAll('.theme-card').forEach(b => {
-  b.onclick = () => { S.theme = b.dataset.theme; paintChoice(); applyTheme(); persist(); };
+  b.onclick = () => {
+    S.theme = b.dataset.theme;
+    applyTheme();
+    paintChoice();
+    persist();
+  };
 });
 document.querySelectorAll('.accent-dot').forEach(b => {
   b.onclick = () => { S.accent = b.dataset.accent; paintChoice(); applyTheme(); persist(); };
 });
+// 界面风格：只写皮肤引擎（localStorage + 跨窗口同步），不再改动主题
+document.querySelectorAll('#skin-grid .skin-card').forEach(b => {
+  b.onclick = () => {
+    const sk = b.dataset.skin;
+    if (window.TrawlSkin) {
+      TrawlSkin.set(sk);
+      document.documentElement.dataset.skin = sk;
+    }
+    paintChoice();
+  };
+});
+// 其他窗口改了皮肤时，本窗口高亮同步（皮肤本身由 skin.js 的 storage 监听自动应用）
+window.addEventListener('trawl-skin-applied', () => paintChoice());
 document.querySelectorAll('#bg-grid .bg-card').forEach(b => {
   b.onclick = () => { S.newtabBg = b.dataset.v; paintChoice(); persist(); };
 });
@@ -1514,6 +1581,8 @@ armButton(document.getElementById('btn-reset'), '重置设置', async () => {
   try {
     const fresh = await window.__TAURI__.core.invoke('reset_settings');
     if (fresh) S = withDefaults(fresh);
+    // 皮肤独立存储在 localStorage，重置设置时一并回到默认
+    if (window.TrawlSkin) TrawlSkin.set('grid');
     applyTheme(); paintChoice();
     location.reload();
   } catch (e) { report('reset_settings error: ' + e); }

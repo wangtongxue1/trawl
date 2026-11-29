@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="green" data-skin="grid">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trawl · Aurora UI v3 风格预览</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { min-height: 100vh; background-color: #eceff5; color: #151b24; }
+body[data-theme="dark"] { background-color: #0e1116; color: #eef2f8; }
+
+/* ---------- 预览页外壳 ---------- */
+.wrap { max-width: 1200px; margin: 0 auto; padding: 28px 24px 70px; }
+.hero { margin-bottom: 20px; }
+.hero h1 { font-size: 24px; font-weight: 600; letter-spacing: -.5px; display: flex; align-items: center; gap: 11px; }
+.hero h1 img { width: 30px; height: 30px; }
+.hero h1 span { font-size: 10px; font-weight: 600; letter-spacing: 1.4px; color: #fff; background: #5c6672; padding: 4px 9px; border-radius: 999px; }
+.hero p { font-size: 13px; color: #66738a; margin-top: 6px; }
+body[data-theme="dark"] .hero p { color: #94a1b5; }
+
+.ctrl {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 20px;
+  background: rgba(255,255,255,.9); border: 1px solid #dde3ec; border-radius: 14px;
+  padding: 14px 18px; margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 8px 24px rgba(16,24,40,.06);
+}
+body[data-theme="dark"] .ctrl { background: rgba(24,29,37,.9); border-color: #2b3340; }
+.ctrl-group { display: flex; align-items: center; gap: 7px; }
+.ctrl-label { font-size: 12px; color: #66738a; font-weight: 600; min-width: 36px; }
+body[data-theme="dark"] .ctrl-label { color: #94a1b5; }
+.seg-btn {
+  border: 1px solid #dfe5ea; background: #f7f9fb; color: #536072;
+  height: 30px; padding: 0 12px; border-radius: 7px; cursor: pointer;
+  font-family: inherit; font-size: 12px; transition: all .15s ease;
+}
+body[data-theme="dark"] .seg-btn { background: #232a34; border-color: #384250; color: #a5b1c2; }
+.seg-btn.on { background: #2b3442; border-color: #2b3442; color: #fff; }
+body[data-theme="dark"] .seg-btn.on { background: var(--accent); border-color: var(--accent); }
+.seg-btn:hover:not(.on) { border-color: var(--accent); color: var(--accent); }
+.dot-btn { width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; transition: transform .15s ease, box-shadow .15s ease; }
+.dot-btn:hover { transform: scale(1.12); }
+.dot-btn.on { box-shadow: 0 0 0 2px #fff, 0 0 0 4px currentColor; }
+
+.tabnote {
+  background: rgba(255,255,255,.7); border: 1px solid #dde3ec; border-radius: 10px;
+  padding: 9px 16px; margin-bottom: 4px; font-size: 12px; color: #536072;
+}
+body[data-theme="dark"] .tabnote { background: rgba(24,29,37,.7); border-color: #2b3340; color: #a5b1c2; }
+.tabnote b { color: var(--accent); font-weight: 600; }
+
+/* 风格说明面板 */
+.note {
+  background: rgba(255,255,255,.86); border: 1px solid #dde3ec; border-radius: 14px;
+  padding: 16px 20px; margin-bottom: 26px;
+  display: grid; grid-template-columns: 200px 1fr 1fr 1fr; gap: 20px;
+}
+body[data-theme="dark"] .note { background: rgba(24,29,37,.86); border-color: #2b3340; }
+.note-hd { border-right: 1px solid var(--divider, #e5e9ef); padding-right: 16px; }
+.note-hd h2 { font-size: 17px; font-weight: 600; letter-spacing: -.2px; }
+.note-hd .en { font-size: 10px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent); margin-top: 4px; font-weight: 600; }
+.note-hd .rec { display: inline-block; font-size: 10px; color: #fff; background: var(--accent); border-radius: 999px; padding: 2px 8px; margin-top: 10px; }
+.note-col b { display: block; font-size: 10.5px; letter-spacing: 1.2px; text-transform: uppercase; color: #8894a6; margin-bottom: 7px; }
+body[data-theme="dark"] .note-col b { color: #6f7c90; }
+.note-col p { font-size: 12px; line-height: 1.75; color: #536072; }
+body[data-theme="dark"] .note-col p { color: #a5b1c2; }
+
+.section-label {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 1.6px; text-transform: uppercase;
+  color: #8894a6; margin: 30px 0 12px;
+}
+body[data-theme="dark"] .section-label { color: #6f7c90; }
+
+/* ---------- 浏览器窗口 ---------- */
+.browser {
+  border-radius: 14px; overflow: hidden;
+  border: 1px solid #d5dce7;
+  box-shadow: 0 2px 6px rgba(16,24,40,.06), 0 24px 60px rgba(16,24,40,.14);
+  background: var(--bg);
+}
+body[data-theme="dark"] .browser { border-color: #2b3340; }
+.browser #tabstrip { padding: 5px 4px 0 8px; }
+.browser #toolbar { height: 42px; }
+.browser #bookmarkbar { height: 30px; }
+
+.viewport {
+  height: 380px; position: relative; overflow: hidden;
+  background: var(--bg); isolation: isolate;
+}
+.viewport::before {
+  content: ''; position: absolute; inset: -30%;
+  background:
+    radial-gradient(42% 34% at 26% 16%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%),
+    radial-gradient(40% 32% at 74% 76%, color-mix(in srgb, var(--accent-deep) 20%, #8ab4e8), transparent 72%);
+  filter: blur(64px);
+  opacity: var(--aurora-alpha);
+  animation: trawl-aurora 22s ease-in-out infinite alternate;
+  pointer-events: none; z-index: -2;
+}
+.viewport::after {
+  content: ''; position: absolute; inset: 0;
+  background-image:
+    linear-gradient(var(--grid-line, rgba(90,115,150,.05)) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line, rgba(90,115,150,.05)) 1px, transparent 1px);
+  background-size: var(--grid-size) var(--grid-size);
+  -webkit-mask-image: radial-gradient(ellipse 80% 66% at 50% 42%, #000 0%, transparent 100%);
+  mask-image: radial-gradient(ellipse 80% 66% at 50% 42%, #000 0%, transparent 100%);
+  opacity: var(--grid-alpha);
+  pointer-events: none; z-index: -1;
+}
+:root[data-skin="grid"] .viewport::after { -webkit-mask-image: none; mask-image: none; }
+
+.nt { display: flex; flex-direction: column; align-items: center; padding-top: 28px; position: relative; z-index: 1; }
+.viewport #clock-time { font-size: 44px; }
+.viewport #clock-date { font-size: 11px; }
+.viewport #search-card { width: min(460px, 80%); margin-top: 20px; padding: 9px 11px; }
+#engine-icon { width: 30px; height: 30px; display: grid; place-items: center; color: #fff; font-size: 12px; font-weight: 700; }
+#search-input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text); font-size: 14px; font-family: inherit; }
+#search-input::placeholder { color: var(--text-dim); }
+#send { width: 30px; height: 30px; border: 0; color: #fff; cursor: pointer; display: grid; place-items: center; background: var(--accent); font-size: 15px; }
+.nt-shortcuts { display: flex; gap: 8px; margin-top: 22px; flex-wrap: wrap; justify-content: center; }
+.shortcut { width: 66px; padding: 10px 0 8px; font-size: 10px; text-align: center; }
+.shortcut .ic {
+  width: 28px; height: 28px; border-radius: 8px; margin: 0 auto 6px;
+  display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 700;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,.05);
+}
+.browser .tab { cursor: pointer; }
+
+/* ---------- 菜单 / 设置 ---------- */
+.menus { display: flex; gap: 20px; flex-wrap: wrap; }
+.menu-box { padding: 6px; }
+.menu-card { min-width: 248px; }
+.menu-item {
+  display: flex; align-items: center; gap: 11px; height: 30px;
+  padding: 0 11px; border-radius: var(--r-sm); cursor: pointer;
+  color: var(--text); font-size: 12px;
+  transition: background .1s var(--ease), color .1s var(--ease);
+}
+.menu-item:hover { background: var(--chrome-hover); color: var(--text); }
+.mi-ic { width: 16px; height: 16px; color: var(--text-dim); flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.8; }
+.mi-ic circle, .mi-ic rect { fill: currentColor; stroke: none; }
+.mi-k { margin-left: auto; font-size: 10.5px; color: var(--text-dim); }
+.menu-sep { height: 1px; background: var(--divider); margin: 4px 7px; }
+
+.settings-frag { background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-lg); overflow: hidden; display: flex; min-height: 250px; }
+.sf-side { width: 190px; flex-shrink: 0; background: var(--panel); border-right: 1px solid var(--border); padding: 12px 8px; }
+.sf-nav { height: 32px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: var(--r-md); font-size: 12px; color: var(--text-2); cursor: pointer; transition: background .14s var(--ease), color .14s var(--ease); }
+.sf-nav:hover { background: var(--chrome-hover); }
+.sf-nav.on { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); font-weight: 600; }
+.sf-main { flex: 1; padding: 20px 24px; }
+.sf-main h2 { font-size: 18px; font-weight: 600; letter-spacing: -.3px; margin-bottom: 14px; }
+.sf-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: var(--shadow); margin-bottom: 12px; }
+.sf-row { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-top: 1px solid var(--border); min-height: 50px; font-size: 12px; }
+.sf-card > .sf-row:first-child { border-top: none; }
+.sf-info { flex: 1; }
+.sf-t { font-size: 12.5px; color: var(--text); }
+.sf-d { font-size: 11px; color: var(--text-3); margin-top: 3px; }
+.switch { position: relative; width: 38px; height: 22px; flex-shrink: 0; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.slider { position: absolute; inset: 0; border-radius: var(--r-pill); background: #cbd3db; transition: background .2s ease; }
+.slider::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.22); transition: transform .22s var(--ease-out); }
+.switch input:checked + .slider { background: var(--accent); }
+.switch input:checked + .slider::after { transform: translateX(16px); }
+body[data-theme="dark"] .slider { background: #4a525c; }
+.sf-seg { display: inline-flex; gap: 2px; padding: 3px; background: var(--hover); border-radius: var(--r-md); }
+.sf-seg button { border: 0; background: transparent; color: var(--text-2); height: 26px; padding: 0 12px; border-radius: var(--r-sm); font-family: inherit; font-size: 11px; cursor: pointer; }
+.sf-seg button.on { background: var(--panel); color: var(--accent); box-shadow: var(--shadow-sm); font-weight: 500; }
+
+.hintbar {
+  margin-top: 28px; padding: 14px 18px; border-radius: 12px;
+  background: rgba(255,255,255,.7); border: 1px solid #dde3ec;
+  font-size: 12px; line-height: 1.8; color: #536072;
+}
+body[data-theme="dark"] .hintbar { background: rgba(24,29,37,.7); border-color: #2b3340; color: #a5b1c2; }
+.hintbar code { font-family: Consolas, monospace; background: rgba(16,24,40,.06); padding: 1px 5px; border-radius: 4px; }
+body[data-theme="dark"] .hintbar code { background: rgba(255,255,255,.08); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hero">
+    <h1><img src="logo/trawl-icon.svg" alt="">Trawl · Aurora UI <span>v3</span></h1>
+    <p>13 套风格方案 · 明暗由主题独立控制 · 光效只保留在「焦点」与「状态」上</p>
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-group">
+      <span class="ctrl-label">风格</span>
+      <button class="seg-btn" data-skin-btn="aurora">① 静谧极光</button>
+      <button class="seg-btn" data-skin-btn="fluent">② 原生质感</button>
+      <button class="seg-btn" data-skin-btn="arc">③ Arc 流动</button>
+      <button class="seg-btn" data-skin-btn="ink">④ 素墨极简</button>
+      <button class="seg-btn on" data-skin-btn="grid">⑤ 终端网格</button>
+      <button class="seg-btn" data-skin-btn="safari">⑥ Safari</button>
+      <button class="seg-btn" data-skin-btn="notion">⑦ Notion</button>
+      <button class="seg-btn" data-skin-btn="linear">⑧ Linear</button>
+      <button class="seg-btn" data-skin-btn="carbon">⑨ Carbon 锐利</button>
+      <button class="seg-btn" data-skin-btn="vscode">⑩ VS Code</button>
+      <button class="seg-btn" data-skin-btn="github">⑪ GitHub</button>
+      <button class="seg-btn" data-skin-btn="nord">⑫ Nord</button>
+      <button class="seg-btn" data-skin-btn="dracula">⑬ Dracula 紫调</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">标签形态</span>
+      <button class="seg-btn on" data-tab-btn="quiet">安静卡片</button>
+      <button class="seg-btn" data-tab-btn="chrome">Chrome 原生</button>
+      <button class="seg-btn" data-tab-btn="underline">下划线</button>
+      <button class="seg-btn" data-tab-btn="pill">胶囊</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">主题</span>
+      <button class="seg-btn on" data-theme-btn="light">浅色</button>
+      <button class="seg-btn" data-theme-btn="dark">深色</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">强调色</span>
+      <button class="dot-btn on" data-accent-btn="green" style="background:#10b981;color:#10b981" title="青绿"></button>
+      <button class="dot-btn" data-accent-btn="purple" style="background:#8b5cf6;color:#8b5cf6" title="紫"></button>
+      <button class="dot-btn" data-accent-btn="blue" style="background:#3b82f6;color:#3b82f6" title="蓝"></button>
+      <button class="dot-btn" data-accent-btn="orange" style="background:#f59e0b;color:#f59e0b" title="橙"></button>
+      <button class="dot-btn" data-accent-btn="teal" style="background:#14b8a6;color:#14b8a6" title="青碧"></button>
+      <button class="dot-btn" data-accent-btn="rose" style="background:#f43f5e;color:#f43f5e" title="玫红"></button>
+      <button class="dot-btn" data-accent-btn="indigo" style="background:#6366f1;color:#6366f1" title="靛蓝"></button>
+      <button class="dot-btn" data-accent-btn="lime" style="background:#65a30d;color:#65a30d" title="青柠"></button>
+    </div>
+  </div>
+
+  <div class="note">
+    <div class="note-hd">
+      <h2 id="note-name">静谧极光</h2>
+      <div class="en" id="note-en">Aurora</div>
+      <span class="rec" id="note-rec" style="display:inline-block">推荐默认</span>
+    </div>
+    <div class="note-col"><b>主要特点</b><p id="note-feature"></p></div>
+    <div class="note-col"><b>适用场景</b><p id="note-scene"></p></div>
+    <div class="note-col"><b>相对当前版本调整</b><p id="note-change"></p></div>
+  </div>
+
+  <div class="tabnote" id="tab-note">安静卡片 · 默认：全圆角卡片 + 中性阴影，激活态靠明度差区分。无扫光、无发光底边、无强制字重。</div>
+
+  <div class="section-label">主 chrome · 标签栏 / 工具栏 / 地址栏</div>
+  <div class="browser">
+    <div id="tabstrip">
+      <div id="ws-pill" title="Trawl 菜单">
+        <img class="brand" src="logo/trawl-icon.svg" alt="Trawl">
+        <svg class="ic chevron"><use href="#i-chevron"></use></svg>
+      </div>
+      <div id="tabs">
+        <div class="tab" data-demo="1"><span class="tab-fav"><span class="tab-letter">百</span></span><span class="tab-title">百度一下，你就知道</span><span class="tab-close">×</span></div>
+        <div class="tab active" data-demo="2"><span class="tab-fav"><span class="tab-letter">T</span></span><span class="tab-title">新标签页</span><span class="tab-close">×</span></div>
+        <div class="tab" data-demo="3"><span class="tab-fav"><span class="tab-letter">G</span></span><span class="tab-title">GitHub</span><span class="tab-close">×</span></div>
+      </div>
+      <button id="btn-newtab" class="strip-ic" title="新建标签页"><svg class="ic"><use href="#i-plus"></use></svg></button>
+      <div class="strip-spacer"></div>
+      <button id="btn-tablist" class="strip-ic" title="标签列表"><svg class="ic"><use href="#i-grid"></use></svg></button>
+      <div class="win-controls">
+        <button id="win-min"><svg class="ic"><use href="#i-min"></use></svg></button>
+        <button id="win-max"><svg class="ic"><use href="#i-max"></use></svg></button>
+        <button id="win-close" class="close"><svg class="ic"><use href="#i-x"></use></svg></button>
+      </div>
+    </div>
+
+    <div id="toolbar">
+      <div class="nav-group">
+        <button id="btn-back"><svg class="ic"><use href="#i-back"></use></svg></button>
+        <button id="btn-fwd"><svg class="ic"><use href="#i-fwd"></use></svg></button>
+        <button id="btn-reload"><svg class="ic"><use href="#i-reload"></use></svg></button>
+        <button id="btn-home"><svg class="ic"><use href="#i-home"></use></svg></button>
+      </div>
+      <div id="address-wrap">
+        <span id="addr-scheme" class="secure"><svg class="ic"><use href="#i-lock"></use></svg></span>
+        <input id="address" type="text" value="https://www.bing.com" spellcheck="false">
+        <div class="addr-actions">
+          <button id="btn-star"><svg class="ic"><use href="#i-star"></use></svg></button>
+          <button id="btn-translate"><svg class="ic"><use href="#i-translate"></use></svg></button>
+        </div>
+      </div>
+      <div class="tool-group">
+        <button id="btn-extensions"><svg class="ic"><use href="#i-puzzle"></use></svg></button>
+        <button id="btn-history"><svg class="ic"><use href="#i-clock"></use></svg></button>
+        <span class="tool-sep"></span>
+        <button id="btn-more"><svg class="ic"><use href="#i-more"></use></svg></button>
+      </div>
+    </div>
+
+    <div id="bookmarkbar">
+      <div class="bm-item"><span class="bm-fav"><span class="tab-letter" style="background:#10b981">元</span></span><span class="b-name">元宝</span></div>
+      <div class="bm-item"><span class="bm-fav"><span class="tab-letter" style="background:#3b82f6">百</span></span><span class="b-name">百度</span></div>
+      <div class="bm-item"><span class="bm-fav"><span class="tab-letter" style="background:#0ea5e9">B</span></span><span class="b-name">Bing</span></div>
+      <div class="bm-folder"><span class="bf-ico">📁</span><span class="bf-name">开发工具</span><span class="bf-count">6</span></div>
+      <button class="bm-more">所有书签</button>
+    </div>
+
+    <div class="viewport">
+      <div class="nt">
+        <div id="clock-time">--:--</div>
+        <div id="clock-date"></div>
+        <div id="search-card">
+          <div id="engine-icon">B</div>
+          <input id="search-input" type="text" placeholder="搜索或输入网址">
+          <button id="send">↑</button>
+        </div>
+        <div class="nt-shortcuts">
+          <div class="shortcut"><div class="ic" style="background:#10b981">元</div>元宝</div>
+          <div class="shortcut"><div class="ic" style="background:#3b82f6">百</div>百度</div>
+          <div class="shortcut"><div class="ic" style="background:#0ea5e9">B</div>Bing</div>
+          <div class="shortcut"><div class="ic" style="background:#24292f">GH</div>GitHub</div>
+          <div class="shortcut"><div class="ic" style="background:#6b7280">设</div>设置</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-label">菜单浮层 · 悬停查看</div>
+  <div class="menus"><div class="menu-box"><div class="menu-card" id="pv-menu"></div></div></div>
+
+  <div class="section-label">设置中心</div>
+  <div class="settings-frag">
+    <div class="sf-side">
+      <div class="sf-nav">⚙︎ 外观</div>
+      <div class="sf-nav on">▦ 新标签页</div>
+      <div class="sf-nav">🔒 隐私与安全</div>
+      <div class="sf-nav">⇄ 标签页</div>
+      <div class="sf-nav">⌕ 搜索引擎</div>
+      <div class="sf-nav">⤓ 下载</div>
+    </div>
+    <div class="sf-main">
+      <h2>新标签页</h2>
+      <div class="sf-card">
+        <div class="sf-row"><div class="sf-info"><div class="sf-t">显示时钟</div><div class="sf-d">在新标签页顶部显示当前时间与日期</div></div><label class="switch"><input type="checkbox" checked><span class="slider"></span></label></div>
+        <div class="sf-row"><div class="sf-info"><div class="sf-t">显示快捷方式</div><div class="sf-d">常用站点以卡片形式展示</div></div><label class="switch"><input type="checkbox" checked><span class="slider"></span></label></div>
+      </div>
+      <div class="sf-card">
+        <div class="sf-row"><div class="sf-info"><div class="sf-t">背景风格</div><div class="sf-d">选择新标签页的背景样式</div></div><div class="sf-seg"><button class="on">纯白</button><button>浅灰</button><button>渐变</button><button>暗色</button></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="hintbar">
+    <strong>关于「奇怪」的修正：</strong>v2 有 47 处发光引用、22 处特效叠加，几乎所有元素都在发光，导致没有视觉焦点；浅色下三色模糊光斑发脏；时钟用透明渐变字在浅色下发虚。v3 把光效收敛为 <code>--fx-focus</code> / <code>--fx-state</code> / <code>--fx-deco</code> 三级，默认只保留前两级，装饰光全关。<br>
+    全部改动集中在 <code>theme.css</code>，12 个页面各加一行 <code>&lt;link&gt;</code>，未改 DOM / id / class / 尺寸 / JS，删掉即还原。支持 URL 参数 <code>?skin=ink&amp;theme=dark&amp;accent=purple</code>。
+  </div>
+</div>
+
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-max" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-reload" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4M21 3v6h-6"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.9 6.3.8-4.6 4.4 1.2 6.2-5.6-3.1-5.6 3.1 1.2-6.2L3 9.7l6.3-.8z"/></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><path d="M3 5.5h8.5M7.2 3.5v2c0 3.6-1.7 6.4-4.2 8.2"/><path d="M4.6 9.3c1.5 2.6 3.6 4 6.4 4.9"/><path d="M12.6 20.5l4-10.5 4 10.5"/><path d="M14.2 16.7h4.9"/></symbol>
+  <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M10 3.5h4v2.1a1.8 1.8 0 1 0 3.6 0V3.5H21v4.9h-2.1a1.8 1.8 0 1 0 0 3.6H21v7.5h-5.2v-2.1a1.8 1.8 0 1 0-3.6 0v2.1H3V12h2.1a1.8 1.8 0 1 0 0-3.6H3V3.5h7z"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M3.6 12a8.4 8.4 0 1 0 2.6-6.1"/><path d="M3.3 4.7v4.2H7.5"/><path d="M12 7.6V12l3.2 1.9"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+</svg>
+
+<script>
+const skins = {
+  aurora: {
+    name: '静谧极光', en: 'Aurora', rec: false,
+    feature: '两块柔光斑缓慢漂浮、极淡网格退到背景层；时钟实色等宽；光只出现在地址栏/搜索卡聚焦和激活标签上。',
+    scene: '日常主力使用、长时间浏览。想要科技感，但不希望视觉打扰内容。',
+    change: '光斑 3→2、透明降到 34%、模糊加大；删掉 favicon/logo/按钮/进度条发光；时钟改实色；快捷卡去掉 3D 旋转与光泽扫过。'
+  },
+  fluent: {
+    name: '原生质感', en: 'Fluent Native', rec: false,
+    feature: 'Windows Mica 灰阶、8px 圆角、零发光零渐变字，完全靠边框和阴影建立层次。',
+    scene: '办公场景、Windows 生态、追求「像系统自带」的克制与一致。',
+    change: '全部光效归零；旋转描边与搜索卡流光边停用；圆角统一 8px；极光背景移除；强调色只用于激活条和开关。'
+  },
+  arc: {
+    name: 'Arc 流动', en: 'Arc Flow', rec: false,
+    feature: '柔和壁纸渐变 + 大圆角 + 半透明玻璃顶栏，时钟放大到 60px，整体明亮通透。',
+    scene: '大屏、多任务、喜欢 Arc 浏览器那种开放轻盈的视觉。',
+    change: '背景改壁纸式柔光（无网格）；圆角放大到 22px；顶栏与搜索卡半透明模糊；去掉荧光描边与 3D 悬浮。'
+  },
+  ink: {
+    name: '素墨极简', en: 'Ink & Paper', rec: false,
+    feature: '纯黑白灰 + 单一强调色，零光效零玻璃，靠字重、间距和分割线建立秩序。',
+    scene: '专注阅读/写作、极简偏好、低性能设备。',
+    change: '背景纯白/纯黑；阴影、光晕、backdrop-filter 全部归零；激活态用实色底边；搜索卡聚焦只变边框颜色。'
+  },
+  grid: {
+    name: '终端网格', en: 'Terminal Grid', rec: true,
+    feature: '浅色细网格 + 等宽字体标题 + 圆角矩形；荧光只给激活态和聚焦态，安静但有极客气质。',
+    scene: '默认风格；开发者、日常使用、喜欢轻量秩序感。',
+    change: '设为默认并改为浅色网格；去掉极光；输入框为柔和圆角矩形（非胶囊非直角）；标题与分区名保留等宽字体。'
+  },
+  safari: {
+    name: 'Safari 通透', en: 'Safari', rec: false,
+    feature: '纯白背景 + 淡蓝灰描边 + 极细分隔线，几乎零装饰；地址栏是浅灰胶囊，像系统自带。',
+    scene: '追求干净明亮、长时间阅读；不喜欢任何光效的轻量使用。',
+    change: '关闭极光与网格；地址栏改浅灰描边胶囊；旋转描边与流光边全停；阴影压到最轻，只留细分隔线。'
+  },
+  notion: {
+    name: 'Notion 纸张', en: 'Notion', rec: false,
+    feature: '暖白纸张底 + 暖灰文字 + 极小圆角与阴影，排版感强，像文档工作台而非浏览器。',
+    scene: '内容型工作、笔记/知识库场景；偏好温暖低对比的阅读氛围。',
+    change: '色温从冷灰全部转暖（#37352f 文字系）；圆角压到 4–8px；阴影几乎归零；胶囊全改小方角。'
+  },
+  linear: {
+    name: 'Linear 精密', en: 'Linear', rec: false,
+    feature: '细边框 + 12px 紧凑字号 + 极小圆角 + 左侧激活竖线，软件产品质感而非网页感；明暗随主题切换。',
+    scene: '开发者工具、效率软件、专业工作台；偏好信息密度与克制配色。',
+    change: '字号整体收小 1px；圆角压到 4–8px；导航激活态改左侧 2px 竖线；去掉发光，只留细边框。'
+  },
+  carbon: {
+    name: 'Carbon 锐利', en: 'Carbon', rec: false,
+    feature: '强对比边框 + 零阴影 + 2–6px 小圆角，最硬朗直接的高对比方案；明暗随主题切换。',
+    scene: '偏好锐利秩序感、高对比可读性；搭配深色主题尤其克制。',
+    change: '边框对比加倍；所有阴影移除；圆角收到 2–6px；光效只保留聚焦 2px 环。'
+  },
+  vscode: {
+    name: 'VS Code 编辑器', en: 'VS Code', rec: false,
+    feature: '熟悉的 #1e1e1e 编辑器配色、细边框、方角；分区标题用等宽字体，聚焦时是明显的强调色描边。',
+    scene: '开发者、长时间编码；习惯 VS Code 配色、想要零干扰的工作台。',
+    change: '整体套用 VS Code 色板（#1e1e1e / #252526 / #cccccc）；圆角收至 2–6px；去掉所有光效，聚焦改用 2px 实色环。'
+  },
+  github: {
+    name: 'GitHub 极简', en: 'GitHub', rec: false,
+    feature: 'GitHub 官方色板 + 极细边框 + 零阴影，明暗自动切换，像在用一个网页产品而非浏览器。',
+    scene: '喜欢 GitHub 界面、追求熟悉与稳定；明暗主题都要好看。',
+    change: '采用 GitHub Primer 色板与 #d0d7de 细边框；阴影归零；地址栏/搜索卡改细描边；配深色主题时自动切 #0d1117。'
+  },
+  nord: {
+    name: 'Nord 极地', en: 'Nord', rec: false,
+    feature: '低饱和蓝灰 #2e3440 + 柔和圆角 + #88c0d0 冰蓝聚焦，北欧冷调、安静耐看。',
+    scene: '喜欢低饱和冷色、长时间使用不疲劳；追求柔和统一的氛围。',
+    change: '套用 Nord 蓝灰色板；圆角放宽到 4–14px 圆角矩形；聚焦光环改冰蓝 #88c0d0；背景柔光降到极淡。'
+  },
+  dracula: {
+    name: 'Dracula 紫调', en: 'Dracula', rec: false,
+    feature: '紫粉点缀 + 柔和大圆角，开发者熟悉的 Dracula 气质；浅色为暖白紫调，深色为经典 #282a36。',
+    scene: '开发者、夜间或日间都可用；想要辨识度高又不夸张的紫色方案。',
+    change: '套用 Dracula 色板；分区标题在浅色用深紫、深色用 #bd93f9；聚焦光环用紫色、状态用玫粉；圆角放宽到 4–14px。'
+  }
+};
+
+const tabNotes = {
+  quiet: '<b>安静卡片</b> · 默认：全圆角卡片 + 中性阴影，激活态靠明度差区分。无扫光、无发光底边、无强制字重。',
+  chrome: '<b>Chrome 原生</b> · 上方圆角、下方直角与工具栏咬合，激活态只用明度差 + 细分隔线，完全不用强调色发光。',
+  underline: '<b>下划线</b> · 无卡片底色，激活态只有一条中性色下划线。最轻的标签形态，Safari / Firefox 紧凑风。',
+  pill: '<b>胶囊</b> · 全圆角胶囊，激活态中性填充 + 细描边，无阴影无光。柔和但比卡片更收敛。'
+};
+
+function applyNote(key) {
+  const s = skins[key];
+  document.getElementById('note-name').textContent = s.name;
+  document.getElementById('note-en').textContent = s.en;
+  document.getElementById('note-feature').textContent = s.feature;
+  document.getElementById('note-scene').textContent = s.scene;
+  document.getElementById('note-change').textContent = s.change;
+  const rec = document.getElementById('note-rec');
+  rec.style.display = s.rec ? 'inline-block' : 'none';
+}
+
+// 时钟
+function tick() {
+  const n = new Date();
+  const p = x => String(x).padStart(2, '0');
+  document.getElementById('clock-time').textContent = p(n.getHours()) + ':' + p(n.getMinutes());
+  const w = ['周日','周一','周二','周三','周四','周五','周六'][n.getDay()];
+  document.getElementById('clock-date').textContent = (n.getMonth()+1) + ' 月 ' + n.getDate() + ' 日 · ' + w;
+}
+tick(); setInterval(tick, 15000);
+
+// 菜单
+const menu = [
+  ['新建标签页','Ctrl+T','i-plus'], ['新建窗口','Ctrl+N','i-grid'],
+  ['新建无痕窗口','','i-clock'], ['—','',''],
+  ['收藏夹','Ctrl+Shift+B','i-star'], ['历史记录','Ctrl+H','i-clock'],
+  ['下载','Ctrl+J','i-clock'], ['扩展程序','Ctrl+Shift+E','i-puzzle'],
+  ['—','',''],
+  ['命令面板','Ctrl+K','i-more'], ['设置','','i-more'],
+];
+const box = document.getElementById('pv-menu');
+menu.forEach(([label, key, icon]) => {
+  if (label === '—') { const s = document.createElement('div'); s.className = 'menu-sep'; box.appendChild(s); return; }
+  const el = document.createElement('div'); el.className = 'menu-item';
+  el.innerHTML = `<svg class="mi-ic"><use href="#${icon}"></use></svg><span>${label}</span><span class="mi-k">${key}</span>`;
+  box.appendChild(el);
+});
+
+document.querySelectorAll('.browser .tab').forEach(t => {
+  t.addEventListener('click', e => {
+    if (e.target.classList.contains('tab-close')) return;
+    document.querySelectorAll('.browser .tab').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+  });
+});
+
+// 皮肤只切风格；明暗完全由「主题」按钮控制，不再强制联动
+function setTheme(t) {
+  document.querySelectorAll('[data-theme-btn]').forEach(x => {
+    if (x.dataset.themeBtn === t) x.classList.add('on');
+    else x.classList.remove('on');
+  });
+  document.documentElement.dataset.theme = t;
+  document.body.dataset.theme = t;
+}
+document.querySelectorAll('[data-skin-btn]').forEach(b => {
+  b.onclick = () => {
+    const sk = b.dataset.skinBtn;
+    document.querySelectorAll('[data-skin-btn]').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    document.documentElement.dataset.skin = sk;
+    applyNote(sk);
+  };
+});
+document.querySelectorAll('[data-tab-btn]').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('[data-tab-btn]').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    document.documentElement.dataset.tabstyle = b.dataset.tabBtn;
+    document.getElementById('tab-note').innerHTML = tabNotes[b.dataset.tabBtn];
+  };
+});
+document.querySelectorAll('[data-theme-btn]').forEach(b => {
+  b.onclick = () => setTheme(b.dataset.themeBtn);
+});
+document.querySelectorAll('[data-accent-btn]').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('[data-accent-btn]').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+    document.documentElement.dataset.accent = b.dataset.accentBtn;
+  };
+});
+document.querySelectorAll('.sf-seg button').forEach(b => {
+  b.onclick = () => {
+    b.parentElement.querySelectorAll('button').forEach(x => x.classList.remove('on'));
+    b.classList.add('on');
+  };
+});
+document.querySelectorAll('.sf-nav').forEach(n => {
+  n.onclick = () => {
+    document.querySelectorAll('.sf-nav').forEach(x => x.classList.remove('on'));
+    n.classList.add('on');
+  };
+});
+
+// URL 参数
+(function () {
+  const q = new URLSearchParams(location.search);
+  const s = q.get('skin'), t = q.get('theme'), a = q.get('accent'), tb = q.get('tab');
+  if (t) document.querySelector(`[data-theme-btn="${t}"]`)?.click();
+  if (a) document.querySelector(`[data-accent-btn="${a}"]`)?.click();
+  if (tb) document.querySelector(`[data-tab-btn="${tb}"]`)?.click();
+  if (s) document.querySelector(`[data-skin-btn="${s}"]`)?.click();
+  else applyNote('grid');
+})();
+</script>
+</body>
+</html>

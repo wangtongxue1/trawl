@@ -553,7 +553,8 @@ async function applyNewtabPrefs() {
     const st = await invoke('initial_state');
     if (st && st.settings) s = st.settings;
   } catch {}
-  document.body.dataset.bg = s.newtabBg || 'plain';
+  // 新标签页背景设置已移除：固定默认 plain（保留网格纹理依赖的 data-bg 属性）
+  document.body.dataset.bg = 'plain';
   // 显式设置 display，保证开关从关→开能恢复（之前只写 none，关闭后无法再显示）
   const clock = document.getElementById('clock');
   const shortcuts = document.getElementById('shortcuts');

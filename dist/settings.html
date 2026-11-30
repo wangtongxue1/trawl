@@ -248,26 +248,6 @@ svg { display: none; }
   width: 6px; height: 6px; border-radius: 50%; background: var(--pv, #10b981);
 }
 .skin-note { font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 0 18px 16px; }
-.bg-grid { display: flex; gap: 12px; padding: 4px 18px 16px; flex-wrap: wrap; }
-.bg-card {
-  width: 108px; height: 76px; border-radius: 11px;
-  border: 1.5px solid var(--border); background: var(--panel);
-  cursor: pointer; position: relative; overflow: hidden;
-  color: var(--text-2); font-family: inherit; font-size: 12px;
-}
-.bg-card span.sw { position: absolute; inset: 0; }
-.bg-card span.sw.plain { background: #f7faf8; }
-.bg-card span.sw.gray { background: #eceff3; }
-.bg-card span.sw.gradient { background: linear-gradient(165deg, #eaf7f0 0%, #e8f1fb 48%, #f5eefb 100%); }
-.bg-card span.sw.dark { background: #15181d; }
-.bg-card em {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  font-style: normal; font-size: 11px; text-align: center;
-  padding: 4px 0; background: rgba(255,255,255,.86); color: #3c4650;
-}
-.bg-card.dark em { background: rgba(21,24,29,.86); color: #cbd2da; }
-.bg-card.active em { background: var(--border-strong); color: var(--text); font-weight: 600; }
-
 /* 搜索引擎 */
 .engine-row {
   display: flex; align-items: center; gap: 12px;
@@ -505,7 +485,7 @@ kbd {
     <nav class="nav" id="nav">
       <div class="nav-group-title">设置</div>
       <div class="nav-item" data-sec="search" data-kw="搜索引擎 默认 元宝 百度 bing google 起始页 主页 时钟 常用网站"><svg class="ic"><use href="#i-search"/></svg>搜索与起始页</div>
-      <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 强调色 背景 深色 浅色 皮肤 风格 界面风格"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
+      <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 风格 界面风格 皮肤 强调色 模式 浅色 深色 跟随系统"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
       <div class="nav-item active" data-sec="appearance" data-kw="外观 密度 紧凑 书签栏 工具栏 标签列表 历史 下载按钮 字号"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
       <div class="nav-item" data-sec="privacy" data-kw="隐私 安全 无痕 删除浏览数据 cookie 缓存 历史"><svg class="ic"><use href="#i-shield"/></svg>隐私与安全</div>
       <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组 快捷键 手势"><svg class="ic"><use href="#i-tabs"/></svg>标签与快捷键</div>
@@ -617,15 +597,21 @@ kbd {
 
     <!-- 个性化 -->
     <section class="section" id="sec-personalize">
-      <div class="head"><h1>个性化</h1><p>主题、强调色与新标签页的外观。</p></div>
+      <div class="head"><h1>个性化</h1><p>主题风格、强调色与显示模式。</p></div>
       <div class="card">
-        <div class="card-title">主题</div>
-        <div class="theme-grid">
-          <button class="theme-card active" data-theme="light"><span class="preview light"><i></i><i></i><i></i></span>浅色</button>
-          <button class="theme-card" data-theme="dark"><span class="preview dark"><i></i><i></i><i></i></span>深色</button>
-          <button class="theme-card" data-theme="auto"><span class="preview auto"><i></i><i></i><i></i></span>跟随系统</button>
+        <div class="card-title">主题 <span class="skin-tip">6 套 · 点击即时应用到所有窗口</span></div>
+        <div class="skin-grid" id="skin-grid">
+          <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6;--pv-bg:#ffffff;--pv-chrome:#eef4f4;--pv-line:#dde5e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>静谧极光</button>
+          <button class="skin-card" data-skin="arc" style="--pv:#a78bfa;--pv-bg:#fdfbff;--pv-chrome:#f3edfb;--pv-line:#e5dcf5"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Arc 流动</button>
+          <button class="skin-card" data-skin="ink" style="--pv:#374151;--pv-bg:#ffffff;--pv-chrome:#f6f6f6;--pv-line:#e4e4e4"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>素墨极简</button>
+          <button class="skin-card active" data-skin="grid" style="--pv:#10b981;--pv-bg:#ffffff;--pv-chrome:#eef3f1;--pv-line:#dbe5e1"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>终端网格</button>
+          <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1;--pv-bg:#ffffff;--pv-chrome:#f4f6f9;--pv-line:#e0e6ee"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Safari 通透</button>
+          <button class="skin-card" data-skin="notion" style="--pv:#a8a29e;--pv-bg:#ffffff;--pv-chrome:#f5f4f0;--pv-line:#e6e3dc"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Notion 纸张</button>
         </div>
-        <div class="card-title">强调色 <span class="skin-tip">由下方「界面风格」统一决定</span></div>
+        <p class="skin-note">明暗由下方「模式」独立控制；6 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
+      </div>
+      <div class="card">
+        <div class="card-title">强调色 <span class="skin-tip">由上方「主题」统一决定</span></div>
         <div class="accent-row" id="accent-locked" style="opacity:.7;pointer-events:none">
           <button class="accent-dot" data-accent="green" style="--c:#10b981" title="青绿"></button>
           <button class="accent-dot" data-accent="blue" style="--c:#3b82f6" title="蓝"></button>
@@ -639,31 +625,11 @@ kbd {
         <div id="accent-from-skin" style="font-size:11px;color:var(--text-3);margin:-2px 0 10px">当前：<span id="accent-skin-name">终端网格</span></div>
       </div>
       <div class="card">
-        <div class="card-title">界面风格 <span class="skin-tip">13 套 · 点击即时应用到所有窗口</span></div>
-        <div class="skin-grid" id="skin-grid">
-          <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6;--pv-bg:#ffffff;--pv-chrome:#eef4f4;--pv-line:#dde5e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>静谧极光</button>
-          <button class="skin-card" data-skin="fluent" style="--pv:#8a97a8;--pv-bg:#ffffff;--pv-chrome:#f2f4f7;--pv-line:#e2e6ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>原生质感</button>
-          <button class="skin-card" data-skin="arc" style="--pv:#a78bfa;--pv-bg:#fdfbff;--pv-chrome:#f3edfb;--pv-line:#e5dcf5"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Arc 流动</button>
-          <button class="skin-card" data-skin="ink" style="--pv:#374151;--pv-bg:#ffffff;--pv-chrome:#f6f6f6;--pv-line:#e4e4e4"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>素墨极简</button>
-          <button class="skin-card active" data-skin="grid" style="--pv:#10b981;--pv-bg:#ffffff;--pv-chrome:#eef3f1;--pv-line:#dbe5e1"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>终端网格</button>
-          <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1;--pv-bg:#ffffff;--pv-chrome:#f4f6f9;--pv-line:#e0e6ee"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Safari 通透</button>
-          <button class="skin-card" data-skin="notion" style="--pv:#a8a29e;--pv-bg:#ffffff;--pv-chrome:#f5f4f0;--pv-line:#e6e3dc"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Notion 纸张</button>
-          <button class="skin-card" data-skin="linear" style="--pv:#5e6ad2;--pv-bg:#ffffff;--pv-chrome:#f1f2f7;--pv-line:#dfe1ea"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Linear 精密</button>
-          <button class="skin-card" data-skin="carbon" style="--pv:#525a66;--pv-bg:#ffffff;--pv-chrome:#eff0f2;--pv-line:#dcdee2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Carbon 锐利</button>
-          <button class="skin-card" data-skin="vscode" style="--pv:#3b82f6;--pv-bg:#ffffff;--pv-chrome:#f3f3f3;--pv-line:#e2e2e2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>VS Code</button>
-          <button class="skin-card" data-skin="github" style="--pv:#6e7681;--pv-bg:#ffffff;--pv-chrome:#f3f5f8;--pv-line:#dfe3e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>GitHub 极简</button>
-          <button class="skin-card" data-skin="nord" style="--pv:#88c0d0;--pv-bg:#ffffff;--pv-chrome:#eef1f6;--pv-line:#dde3ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Nord 极地</button>
-          <button class="skin-card" data-skin="dracula" style="--pv:#bd93f9;--pv-bg:#fdfcf7;--pv-chrome:#f4effa;--pv-line:#e6ddf2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Dracula 紫调</button>
-        </div>
-        <p class="skin-note">明暗由上方「主题」独立控制；13 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
-      </div>
-      <div class="card">
-        <div class="card-title">新标签页背景</div>
-        <div class="bg-grid" id="bg-grid">
-          <button class="bg-card" data-v="plain"><span class="sw plain"></span><em>纯白</em></button>
-          <button class="bg-card" data-v="gray"><span class="sw gray"></span><em>浅灰</em></button>
-          <button class="bg-card" data-v="gradient"><span class="sw gradient"></span><em>渐变</em></button>
-          <button class="bg-card dark" data-v="dark"><span class="sw dark"></span><em>暗色</em></button>
+        <div class="card-title">模式 <span class="skin-tip">浅色 / 深色 / 跟随系统</span></div>
+        <div class="theme-grid">
+          <button class="theme-card active" data-theme="light"><span class="preview light"><i></i><i></i><i></i></span>浅色</button>
+          <button class="theme-card" data-theme="dark"><span class="preview dark"><i></i><i></i><i></i></span>深色</button>
+          <button class="theme-card" data-theme="auto"><span class="preview auto"><i></i><i></i><i></i></span>跟随系统</button>
         </div>
       </div>
     </section>
@@ -1109,13 +1075,12 @@ function paintChoice() {
   const curSkin = (window.TrawlSkin && window.TrawlSkin.get()) || 'grid';
   document.querySelectorAll('#skin-grid .skin-card').forEach(b => b.classList.toggle('active', b.dataset.skin === curSkin));
   // 强调色由皮肤决定：显示皮肤中文名，并高亮最接近的色点
-  const skinNames = { aurora:'静谧极光', fluent:'原生质感', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张', linear:'Linear 精密', carbon:'Carbon 锐利', vscode:'VS Code', github:'GitHub 极简', nord:'Nord 极地', dracula:'Dracula 紫调' };
+  const skinNames = { aurora:'静谧极光', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张' };
   const nameEl = document.getElementById('accent-skin-name');
   if (nameEl) nameEl.textContent = skinNames[curSkin] || curSkin;
-  const skinAccentMap = { aurora:'teal', fluent:'blue', arc:'purple', ink:'green', grid:'green', safari:'blue', notion:'lime', linear:'indigo', carbon:'blue', vscode:'blue', github:'gray', nord:'teal', dracula:'purple' };
+  const skinAccentMap = { aurora:'teal', arc:'purple', ink:'green', grid:'green', safari:'blue', notion:'lime' };
   const skinAccent = skinAccentMap[curSkin] || 'green';
   document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === skinAccent));
-  document.querySelectorAll('#bg-grid .bg-card').forEach(b => b.classList.toggle('active', b.dataset.v === (S.newtabBg || 'plain')));
   document.querySelectorAll('.seg').forEach(seg => {
     const key = seg.dataset.key;
     const type = seg.dataset.type;
@@ -1346,9 +1311,6 @@ document.querySelectorAll('#skin-grid .skin-card').forEach(b => {
 });
 // 其他窗口改了皮肤时，本窗口高亮同步（皮肤本身由 skin.js 的 storage 监听自动应用）
 window.addEventListener('trawl-skin-applied', () => paintChoice());
-document.querySelectorAll('#bg-grid .bg-card').forEach(b => {
-  b.onclick = () => { S.newtabBg = b.dataset.v; paintChoice(); persist(); };
-});
 document.querySelectorAll('.seg').forEach(seg => {
   seg.querySelectorAll('button').forEach(b => {
     b.onclick = () => {

@@ -1419,7 +1419,7 @@ document.getElementById('btn-open-data').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data2').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-p').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-s').onclick = () => inv('open_data_dir');
-document.getElementById('btn-goto-kbd').onclick = () => activate('shortcuts');
+document.getElementById('btn-goto-kbd').onclick = () => activate('tabs');
 document.getElementById('btn-incognito').onclick = () => inv('open_standalone_window', { incognito: true });
 document.getElementById('btn-open-groups').onclick = () => {
   // 分组面板是 chrome 侧的浮层，这里用快捷键触发不了，直接切到标签列表面板
@@ -1641,6 +1641,52 @@ document.getElementById('upd-later').onclick = () => {
   updActions.style.display = 'none';
   updStatus.textContent = '已跳过 v' + (lastUpdate ? lastUpdate.latest : '') + '，下次启动不再提醒。';
 };
+
+/* ---------- 左侧导航：分节切换 + 深链 ---------- */
+function activate(sec) {
+  // hash 可被 URL 直接控制，不能拼进 CSS 选择器（含引号/反斜杠会语法错误甚至被注入）；
+  // 用 CSS.escape 转义属性值，找不到时再走遍历比对兜底。
+  let item = null;
+  try {
+    item = document.querySelector('.nav-item[data-sec="' + CSS.escape(String(sec)) + '"]');
+  } catch (_) { item = null; }
+  if (!item) {
+    item = [...document.querySelectorAll('.nav-item')].find(i => i.dataset.sec === sec) || null;
+  }
+  const sec2 = document.getElementById('sec-' + sec);
+  if (!item || !sec2) return false;
+  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  item.classList.add('active');
+  sec2.classList.add('active');
+  if (sec === 'downloads') renderDownloads();
+  return true;
+}
+
+document.querySelectorAll('.nav-item').forEach(item => {
+  item.onclick = () => {
+    activate(item.dataset.sec);
+    if (location.hash.slice(1) !== item.dataset.sec) {
+      history.replaceState(null, '', '#' + item.dataset.sec);
+    }
+  };
+});
+
+// 支持 trawl://settings#downloads 之类的深链；?h= 由 Rust 侧 trawl://settings#xxx 转换而来
+function deepTarget() {
+  if (location.hash && location.hash.length > 1) return location.hash.slice(1);
+  try { return new URLSearchParams(location.search).get('h') || ''; } catch { return ''; }
+}
+const deep = deepTarget();
+if (deep) {
+  if (deep === 'privacy-clear') {
+    // 菜单「删除浏览数据」直达：切到隐私页并自动打开弹窗
+    if (activate('privacy')) setTimeout(cbdOpen, 120);
+  } else {
+    activate(deep);
+  }
+}
+window.addEventListener('hashchange', () => activate(deepTarget()));
 
 /* ---------- 设置搜索（Edge 式顶部搜索框） ---------- */
 const searchInput = document.getElementById('set-search');

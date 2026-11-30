@@ -488,6 +488,7 @@ kbd {
       <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 风格 界面风格 皮肤 强调色 模式 浅色 深色 跟随系统"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
       <div class="nav-item active" data-sec="appearance" data-kw="外观 密度 紧凑 书签栏 工具栏 标签列表 历史 下载按钮 字号"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
       <div class="nav-item" data-sec="privacy" data-kw="隐私 安全 无痕 删除浏览数据 cookie 缓存 历史"><svg class="ic"><use href="#i-shield"/></svg>隐私与安全</div>
+      <div class="nav-item" data-sec="autofill" data-kw="密码 自动填充 密码管理 csv 登录 账号"><svg class="ic"><use href="#i-autofill"/></svg>本机密码管理</div>
       <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组 快捷键 手势"><svg class="ic"><use href="#i-tabs"/></svg>标签与快捷键</div>
       <div class="nav-item" data-sec="downloads" data-kw="下载 文件 记录 保存位置"><svg class="ic"><use href="#i-download"/></svg>下载内容</div>
       <div class="nav-item" data-sec="about" data-kw="关于 版本 更新 检查升级 系统 开机启动"><svg class="ic"><use href="#i-info"/></svg>关于 Trawl</div>
@@ -498,7 +499,7 @@ kbd {
 
   <main class="main">
     <!-- 本机密码管理 -->
-    <section class="section removed-sec" id="sec-autofill" style="display:none">
+    <section class="section" id="sec-autofill">
       <div class="head"><h1>本机密码管理</h1><p>控制地址栏补全与登录信息保存。所有数据都只存在这台电脑上。</p></div>
       <div class="card">
         <div class="row first">
@@ -1108,6 +1109,7 @@ async function load() {
 
   applyTheme();
   paintChoice();
+  renderPwList();
   const $ = (id) => document.getElementById(id);
   $('set-newtab').value = S.newtab || 'internal';
   $('set-bmbar').checked = S.showBookmarksBar !== false;
@@ -1606,6 +1608,99 @@ document.getElementById('upd-later').onclick = () => {
 };
 
 /* ---------- 左侧导航：分节切换 + 深链 ---------- */
+async function renderPwList() {
+  const box = document.getElementById('pw-list');
+  if (!box) return;
+  let list = [], failed = false;
+  try { list = await window.__TAURI__.core.invoke('pw_list'); } catch { list = []; failed = true; }
+  if (!list || !list.length) {
+    box.innerHTML = failed
+      ? '<div class="empty-line">密码数据加载失败，请打开密码管理工具排查。</div>'
+      : '<div class="empty-line">还没有保存密码。可从浏览器导出的 CSV 导入，或在密码管理工具里添加。</div>';
+    return;
+  }
+  box.innerHTML = '';
+  for (const it of list) {
+    const row = document.createElement('div');
+    row.className = 'pw-row';
+    row.innerHTML =
+      '<div class="pw-main"><div class="pw-site"></div><div class="pw-user"></div></div>' +
+      '<span class="pw-pass">••••••••</span>' +
+      '<button class="pw-show">显示</button>' +
+      '<button class="pw-del" title="删除">✕</button>';
+    row.querySelector('.pw-site').textContent = it.site || '(未命名站点)';
+    row.querySelector('.pw-user').textContent = it.username || '';
+    const passEl = row.querySelector('.pw-pass');
+    const showBtn = row.querySelector('.pw-show');
+    let shown = false;
+    // 与独立密码工具一致：显示明文前必须通过本机身份验证
+    // （Windows Hello / macOS Touch ID·登录密码），避免绕过验证直接看密码
+    showBtn.onclick = async () => {
+      if (shown) {
+        shown = false;
+        passEl.textContent = '••••••••';
+        showBtn.textContent = '显示';
+        return;
+      }
+      showBtn.disabled = true;
+      showBtn.textContent = '验证中…';
+      let ok = false;
+      try {
+        const r = await window.__TAURI__.core.invoke('verify_user_consent');
+        ok = r === 'verified';
+        if (r === 'not_available') {
+          ok = await confirmBox(
+            '本机未启用身份验证，无法安全显示密码。\n建议到「设置 → 本机密码管理」配置本机验证。\n\n仍要显示吗？',
+            '需要确认', '仍要显示');
+          if (ok) await window.__TAURI__.core.invoke('pw_confirm_insecure').catch(() => {});
+        }
+      } catch { ok = false; }
+      showBtn.disabled = false;
+      if (!ok) {
+        showBtn.textContent = '验证未通过';
+        report('身份验证未通过，未显示密码');
+        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
+        return;
+      }
+      // 验证通过后按需取明文（后端校验验证时间戳，列表本身不含密码）
+      let plain;
+      try { plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id }); }
+      catch (err) {
+        showBtn.textContent = '读取失败';
+        report('pw_reveal 失败: ' + String(err));
+        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
+        return;
+      }
+      shown = true;
+      passEl.textContent = plain || '';
+      showBtn.textContent = '隐藏';
+    };
+    row.querySelector('.pw-del').onclick = async () => {
+      // 删除密码是破坏性操作：二次确认 + 成功/失败反馈（P1-7）
+      if (!(await confirmBox('确定删除这条密码？此操作不可撤销。', '删除密码', '删除'))) return;
+      try {
+        await window.__TAURI__.core.invoke('pw_del', { id: it.id });
+        toast('已删除密码');
+      } catch (e) {
+        report('pw_del error: ' + e);
+        toast('删除失败，请重试');
+      }
+      renderPwList();
+    };
+    box.appendChild(row);
+  }
+}
+
+const pwInv = async (cmd, args) => { try { return await window.__TAURI__.core.invoke(cmd, args); } catch (e) { report('pw ' + cmd + ' error: ' + e); return null; } };
+
+// 手动添加表单已移除（与密码管理工具页功能重复），pw_add 由 trawl://passwords 使用
+
+// 打开独立的密码管理工具（trawl://passwords）
+const openPwBtn = document.getElementById('btn-open-passwords');
+if (openPwBtn) {
+  openPwBtn.onclick = () => inv('open_internal', { page: 'passwords' });
+}
+
 function activate(sec) {
   // hash 可被 URL 直接控制，不能拼进 CSS 选择器（含引号/反斜杠会语法错误甚至被注入）；
   // 用 CSS.escape 转义属性值，找不到时再走遍历比对兜底。

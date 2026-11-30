@@ -361,6 +361,7 @@ async function build() {
     { sep: true },
     /* ---- 应用（退出并入，不再是孤项） ---- */
     { label: '命令面板', key: 'Ctrl+K', icon: 'i-command', fn: () => runOverlay('ui_action', { what: 'palette' }) },
+    { label: '密码管理', icon: 'i-shield', fn: () => runLocal('open_internal', { page: 'passwords' }) },
     { label: '设置', icon: 'i-settings', fn: () => runLocal('open_internal', { page: 'settings' }) },
     { label: '帮助和反馈', icon: 'i-feedback', fn: () => runLocal('open_feedback') },
     { label: '退出', key: 'Alt+F4', icon: 'i-exit', fn: () => runLocal('exit_app') },

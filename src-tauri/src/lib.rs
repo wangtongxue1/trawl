@@ -34,6 +34,7 @@ const BOOKMARKS_FILE: &str = "bookmarks.json";
 const BOOKMARK_FOLDERS_FILE: &str = "bookmark_folders.json";
 const HISTORY_FILE: &str = "history.json";
 const EXTENSIONS_FILE: &str = "extensions.json";
+const PASSWORDS_FILE: &str = "passwords.json";
 const HISTORY_CAP: usize = 1000;
 const DOWNLOAD_CAP: usize = 60;
 const DEBUG_LOG_MAX: u64 = 512 * 1024;
@@ -494,6 +495,9 @@ struct AppState {
     cancel_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
     /// 最近关闭的普通标签 (url, title)，最多 20 条，供「重新打开已关闭标签」弹栈使用
     closed_tabs: Mutex<Vec<(String, String)>>,
+    /// 最近一次本机身份验证通过的时间戳（秒）。pw_reveal 据此判断是否在有效期内，
+    /// 避免 pw_list 把明文密码一次性下发（安全边界放到后端）。
+    pw_verified_at: Mutex<u64>,
 }
 
 impl Default for AppState {
@@ -524,6 +528,7 @@ impl Default for AppState {
             mob_active: Mutex::new(None),
             cancel_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            pw_verified_at: Mutex::new(0),
         }
     }
 }
@@ -1214,6 +1219,7 @@ fn webview_url(url: &str) -> Result<WebviewUrl, String> {
     }
     match url {
         "trawl://newtab" => versioned_url("newtab.html").parse().map(WebviewUrl::External).map_err(|e| format!("{:?}", e)),
+        "trawl://passwords" => versioned_url("passwords.html").parse().map(WebviewUrl::External).map_err(|e| format!("{:?}", e)),
         _ => url
             .parse::<tauri::Url>()
             .map(WebviewUrl::External)
@@ -1558,6 +1564,8 @@ fn create_tab(
     let id = gen_id("tab");
     let title = if url.starts_with("trawl://settings") {
         "设置".to_string()
+    } else if url == "trawl://passwords" {
+        "密码管理工具".to_string()
     } else if url.starts_with("trawl://") {
         "新标签页".to_string()
     } else {
@@ -1743,6 +1751,112 @@ const PAGE_BRIDGE: &str = r#"
     try { window.__TAURI_INTERNALS__.invoke('page_pressed'); } catch (e) {}
   }, true);
 
+  // ---- 密码自动填充：检测登录表单输入框，网页内直接显示候选浮层 ----
+  // 用 initialization_script 注入，不受页面 CSP 限制；浮层是页面内 DOM，定位天然准确。
+  var pwLast = 0, pwPanel = null, pwCands = [], pwActiveField = null;
+  function fieldKind(el) {
+    if (!el || el.tagName !== 'INPUT') return '';
+    var type = (el.type || 'text').toLowerCase();
+    if (type === 'password') return 'password';
+    var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.placeholder || '')).toLowerCase();
+    if (/user|login|account|email|uname|用户名|账号|邮箱/.test(hint)) return 'username';
+    return '';
+  }
+  function closePwPanel() {
+    if (pwPanel) { pwPanel.remove(); pwPanel = null; }
+  }
+  function showPwPanel(el) {
+    closePwPanel();
+    pwActiveField = el;
+    var inv = window.__TAURI_INTERNALS__.invoke;
+    inv('pw_match', { host: location.hostname }).then(function (list) {
+      if (!list || !list.length) return;
+      pwCands = list;
+      var panel = document.createElement('div');
+      panel.id = '__trawl_pw_panel';
+      panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:220px;max-width:320px;background:#fff;color:#1f2329;border:1px solid #e3e7eb;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none';
+      var head = document.createElement('div');
+      head.textContent = '元搜 · 已保存的账号';
+      head.style.cssText = 'padding:5px 8px 7px;font-size:11px;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:4px';
+      panel.appendChild(head);
+      list.forEach(function (c) {
+        var row = document.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px;border-radius:7px;cursor:pointer';
+        row.onmouseenter = function(){ row.style.background='#f2f6f4'; };
+        row.onmouseleave = function(){ row.style.background=''; };
+        var ico = document.createElement('span');
+        ico.textContent = (c.username || '?').charAt(0).toUpperCase();
+        ico.style.cssText = 'width:26px;height:26px;min-width:26px;border-radius:7px;background:#10b981;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px';
+        var txt = document.createElement('span');
+        txt.style.cssText = 'min-width:0;overflow:hidden';
+        var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
+        u.style.cssText = 'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        var s = document.createElement('div'); s.textContent = c.site;
+        s.style.cssText = 'font-size:10px;color:#98a2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+        txt.appendChild(u); txt.appendChild(s);
+        row.appendChild(ico); row.appendChild(txt);
+        row.onclick = function () { fillCredential(c, el); };
+        panel.appendChild(row);
+      });
+      document.body.appendChild(panel);
+      pwPanel = panel;
+      // 定位：输入框下方，右对齐不超出视口
+      var r = el.getBoundingClientRect();
+      var left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 12);
+      var top = r.bottom + window.scrollY + 4;
+      panel.style.left = Math.max(8, left) + 'px';
+      panel.style.top = top + 'px';
+    }).catch(function () {});
+  }
+  function fillCredential(c, field) {
+    var inv = window.__TAURI_INTERNALS__.invoke;
+    // 取明文前处理验证：用户关了验证走 confirm_insecure，否则先试 reveal，失败再触发系统验证
+    function reveal() {
+      return inv('pw_reveal', { id: c.id }).catch(function (err) {
+        var needVerify = localStorage.getItem('trawl-pw-verify') !== '0';
+        if (!needVerify) return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
+        return inv('verify_user_consent').then(function (r) {
+          if (r === 'verified') return inv('pw_reveal', { id: c.id });
+          if (r === 'not_available') {
+            if (window.confirm('本机未配置 Windows Hello / PIN。\n仍要自动填入密码吗？')) {
+              return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
+            }
+          }
+          throw err;
+        });
+      });
+    }
+    reveal().then(function (plain) {
+      // 找到同表单里的用户名框和密码框
+      var form = field.closest('form') || document;
+      var userEl = form.querySelector('input[type=text][autocomplete*=username],input[type=text][name*=user],input[type=email],input[id*=user],input[id*=login]');
+      var pwEl = form.querySelector('input[type=password]');
+      function setVal(input, val) {
+        if (!input) return;
+        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(input, val);
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      if (userEl) setVal(userEl, c.username || '');
+      if (pwEl) setVal(pwEl, plain);
+      else setVal(field, plain);
+      closePwPanel();
+    }).catch(function () { closePwPanel(); });
+  }
+  function reportPwField(el) {
+    var kind = fieldKind(el);
+    if (!kind) return;
+    var now = Date.now();
+    if (now - pwLast < 400) return;
+    pwLast = now;
+    showPwPanel(el);
+  }
+  document.addEventListener('focusin', function (e) { reportPwField(e.target); }, true);
+  document.addEventListener('click', function (e) {
+    if (pwPanel && !pwPanel.contains(e.target) && !fieldKind(e.target)) closePwPanel();
+    else reportPwField(e.target);
+  }, true);
 })();
 "#;
 
@@ -3215,6 +3329,469 @@ fn parse_bookmarks_html(path: &str) -> Result<Vec<Bookmark>, String> {
     Ok(out)
 }
 
+// ==================== 本机密码管理 ====================
+//
+// 密码用 Windows DPAPI（CryptProtectData，当前用户作用域）加密后落盘，
+// 只能被同一 Windows 账户解密，换电脑/换账户读不出明文。
+// 导入走 CSV（各浏览器密码管理器都支持「导出密码」为 CSV）。
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PwRecord {
+    id: String,
+    site: String,
+    username: String,
+    /// DPAPI 加密后的十六进制密文
+    blob: String,
+    /// 备注（可选，老数据没有时反序列化为空）
+    #[serde(default)]
+    note: String,
+}
+
+#[derive(Serialize)]
+struct PwEntry {
+    id: String,
+    site: String,
+    username: String,
+    password: String,
+    note: String,
+}
+
+#[cfg(windows)]
+const DPAPI_ENTROPY: &[u8] = b"Trawl.Pw.v1";
+
+#[cfg(windows)]
+fn dpapi_protect(plain: &str) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{CryptProtectData, CRYPT_INTEGER_BLOB};
+    let data = CRYPT_INTEGER_BLOB {
+        cbData: plain.len() as u32,
+        pbData: plain.as_ptr() as *mut u8,
+    };
+    let entropy = CRYPT_INTEGER_BLOB {
+        cbData: DPAPI_ENTROPY.len() as u32,
+        pbData: DPAPI_ENTROPY.as_ptr() as *mut u8,
+    };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    unsafe {
+        CryptProtectData(&data, None, Some(&entropy), None, None, 0, &mut out)
+            .map_err(|e| format!("DPAPI 加密失败: {}", e))?;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) };
+    let mut hex = String::with_capacity(out.cbData as usize * 2);
+    for b in slice {
+        hex.push_str(&format!("{:02x}", b));
+    }
+    unsafe {
+        let _ = windows::Win32::Foundation::LocalFree(
+            Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _)),
+        );
+    }
+    Ok(hex)
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(hex: &str) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    let mut bytes = Vec::with_capacity(hex.len() / 2);
+    let hb = hex.as_bytes();
+    let mut i = 0;
+    while i + 1 < hb.len() {
+        let hi = (hb[i] as char).to_digit(16).ok_or("密文格式错误")? as u8;
+        let lo = (hb[i + 1] as char).to_digit(16).ok_or("密文格式错误")? as u8;
+        bytes.push(hi << 4 | lo);
+        i += 2;
+    }
+    let data = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_mut_ptr() };
+    let entropy = CRYPT_INTEGER_BLOB {
+        cbData: DPAPI_ENTROPY.len() as u32,
+        pbData: DPAPI_ENTROPY.as_ptr() as *mut u8,
+    };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    unsafe {
+        CryptUnprotectData(&data, None, Some(&entropy), None, None, 0, &mut out)
+            .map_err(|e| format!("DPAPI 解密失败: {}", e))?;
+    }
+    let slice = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) };
+    let plain = String::from_utf8_lossy(slice).to_string();
+    unsafe {
+        let _ = windows::Win32::Foundation::LocalFree(
+            Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _)),
+        );
+    }
+    Ok(plain)
+}
+
+/// 密码存储的平台抽象：Windows=DPAPI 密文；macOS=系统钥匙串（blob 仅存占位标记）；
+/// 其它平台（Android/Linux）=不支持，安全降级为空。
+#[cfg(target_os = "macos")]
+const PW_KEYCHAIN_SERVICE: &str = "com.trawl.browser.passwords";
+
+/// 加密密码并返回可落盘的字符串。id 在 macOS 下作为钥匙串 account。
+#[cfg(windows)]
+fn pw_protect(_id: &str, plain: &str) -> Result<String, String> {
+    dpapi_protect(plain)
+}
+#[cfg(target_os = "macos")]
+fn pw_protect(id: &str, plain: &str) -> Result<String, String> {
+    security_framework::passwords::set_generic_password(PW_KEYCHAIN_SERVICE, id, plain.as_bytes())
+        .map_err(|e| format!("钥匙串保存失败: {}", e))?;
+    Ok("keychain".into())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn pw_protect(_id: &str, _plain: &str) -> Result<String, String> {
+    Err("此平台暂不支持密码管理".into())
+}
+
+/// 解密密码。macOS 从钥匙串按 id 读取（blob 是占位标记）。
+#[cfg(windows)]
+fn pw_unprotect(_id: &str, blob: &str) -> Result<String, String> {
+    dpapi_unprotect(blob)
+}
+#[cfg(target_os = "macos")]
+fn pw_unprotect(id: &str, _blob: &str) -> Result<String, String> {
+    let bytes = security_framework::passwords::get_generic_password(PW_KEYCHAIN_SERVICE, id)
+        .map_err(|e| format!("钥匙串读取失败: {}", e))?;
+    Ok(String::from_utf8_lossy(&bytes).to_string())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn pw_unprotect(_id: &str, _blob: &str) -> Result<String, String> {
+    Ok(String::new())
+}
+
+/// 删除密码（macOS 需要同步删除钥匙串条目）。
+#[cfg(windows)]
+fn pw_delete(_id: &str) {}
+#[cfg(target_os = "macos")]
+fn pw_delete(id: &str) {
+    let _ = security_framework::passwords::delete_generic_password(PW_KEYCHAIN_SERVICE, id);
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn pw_delete(_id: &str) {}
+
+fn load_pw_records() -> Vec<PwRecord> {
+    load_json_list::<PwRecord>(PASSWORDS_FILE).unwrap_or_default()
+}
+
+fn save_pw_records(list: &[PwRecord]) {
+    if let Ok(json) = serde_json::to_string(list) {
+        if let Err(e) = write_atomic(&data_root().join(PASSWORDS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
+    }
+}
+
+#[tauri::command]
+fn pw_list() -> Vec<PwEntry> {
+    // 安全边界：列表不再下发明文密码。需要明文的场景（显示/编辑/安全检查）
+    // 走 pw_reveal / pw_check，二者在后端校验近期是否通过本机身份验证。
+    load_pw_records()
+        .into_iter()
+        .map(|r| PwEntry {
+            id: r.id,
+            site: r.site,
+            username: r.username,
+            password: String::new(),
+            note: r.note,
+        })
+        .collect()
+}
+
+/// 把 site 字符串归一成 hostname（去掉协议、www.、端口、路径）
+fn pw_host_of(site: &str) -> String {
+    let mut s = site.trim();
+    if let Some(i) = s.find("://") { s = &s[i + 3..]; }
+    let s = s.split('/').next().unwrap_or(s);
+    let s = s.split('?').next().unwrap_or(s);
+    let s = s.split(':').next().unwrap_or(s);
+    s.trim_start_matches("www.").to_lowercase()
+}
+
+/// 网页密码自动填充：按当前站点 host 找匹配账号（只回元数据，明文仍需 pw_reveal 验证后取）
+#[tauri::command]
+fn pw_match(host: String) -> Vec<PwEntry> {
+    let target = pw_host_of(&host);
+    if target.is_empty() { return Vec::new(); }
+    load_pw_records()
+        .into_iter()
+        .filter(|r| {
+            let h = pw_host_of(&r.site);
+            !h.is_empty() && (h == target || h.ends_with(&format!(".{}", target)) || target.ends_with(&format!(".{}", h)))
+        })
+        .map(|r| PwEntry {
+            id: r.id,
+            site: r.site,
+            username: r.username,
+            password: String::new(),
+            note: r.note,
+        })
+        .collect()
+}
+
+/// 密码显示有效期（秒）：验证通过后 5 分钟内可取明文
+const PW_REVEAL_WINDOW_SECS: u64 = 300;
+
+/// 单条取明文密码：必须在近期（5 分钟内）通过本机身份验证。
+/// 这是真正的安全边界——明文不进列表、不长期缓存在前端。
+#[tauri::command]
+fn pw_reveal(app: AppHandle, id: String) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let verified_at = *state.pw_verified_at.lock().unwrap();
+    let now = now_ts();
+    if verified_at == 0 || now.saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
+        return Err(String::from("需要先通过本机身份验证才能查看密码"));
+    }
+    let record = load_pw_records().into_iter().find(|r| r.id == id)
+        .ok_or_else(|| "密码条目不存在".to_string())?;
+    pw_unprotect(&record.id, &record.blob)
+}
+
+/// 本机不具备验证能力（not_available）或用户主动关闭验证时，
+/// 前端取得显式确认后调用此命令解锁 pw_reveal / pw_check。
+/// 单独成命令而非在 verify 返回 not_available 时自动解锁，避免仅调用一次 verify 就放行。
+#[tauri::command]
+fn pw_confirm_insecure(app: AppHandle) {
+    let state = app.state::<AppState>();
+    *state.pw_verified_at.lock().unwrap() = now_ts();
+}
+
+/// 后端安全检查：只返回重复/弱口令的条目 id，不返回明文密码本身
+#[tauri::command]
+fn pw_check(app: AppHandle) -> serde_json::Value {
+    let state = app.state::<AppState>();
+    let verified_at = *state.pw_verified_at.lock().unwrap();
+    if verified_at == 0 || now_ts().saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
+        return serde_json::json!({ "need_verify": true, "reused": [], "weak": [] });
+    }
+    let mut plaintexts: Vec<(String, String)> = Vec::new();
+    for r in load_pw_records() {
+        if let Ok(p) = pw_unprotect(&r.id, &r.blob) {
+            plaintexts.push((r.id, p));
+        }
+    }
+    let mut freq: std::collections::HashMap<String, Vec<String>> = std::collections::HashMap::new();
+    let mut weak = Vec::new();
+    for (id, p) in &plaintexts {
+        if !p.is_empty() { freq.entry(p.clone()).or_default().push(id.clone()); }
+        if p.len() < 8 || matches!(p.as_str(), "123456" | "password" | "admin" | "111111" | "000000" | "qwerty") {
+            weak.push(id.clone());
+        }
+    }
+    let reused: Vec<Vec<String>> = freq.into_values().filter(|ids| ids.len() > 1).collect();
+    serde_json::json!({ "need_verify": false, "reused": reused, "weak": weak })
+}
+
+#[tauri::command]
+fn pw_add(site: String, username: String, password: String, note: Option<String>) -> Result<(), String> {
+    let site = site.trim().to_string();
+    if site.is_empty() {
+        return Err("站点不能为空".to_string());
+    }
+    let id = gen_id("pw");
+    let blob = pw_protect(&id, &password)?;
+    let mut list = load_pw_records();
+    if list.len() >= 200 {
+        return Err("密码条目已达上限（200）".to_string());
+    }
+    list.push(PwRecord { id, site, username, blob, note: note.unwrap_or_default() });
+    save_pw_records(&list);
+    Ok(())
+}
+
+/// 修改一条已保存的密码（用户名 / 密码 / 备注任一可改，密码改动后重新加密落盘）
+#[tauri::command]
+fn pw_update(id: String, username: String, password: String, note: Option<String>) -> Result<(), String> {
+    let blob = pw_protect(&id, &password)?;
+    let mut list = load_pw_records();
+    let rec = list
+        .iter_mut()
+        .find(|r| r.id == id)
+        .ok_or_else(|| "条目不存在".to_string())?;
+    rec.username = username;
+    rec.blob = blob;
+    if let Some(n) = note {
+        rec.note = n;
+    }
+    save_pw_records(&list);
+    Ok(())
+}
+
+/// 本机身份验证：Windows Hello / macOS Touch ID 或登录密码。
+/// 密码管理工具进入站点详情前必须通过。返回 verified / not_available / denied。
+#[tauri::command]
+async fn verify_user_consent(app: AppHandle) -> String {
+    let res = tauri::async_runtime::spawn_blocking(|| {
+        #[cfg(windows)]
+        {
+            use windows::Security::Credentials::UI::{
+                UserConsentVerificationResult, UserConsentVerifier,
+            };
+            let avail = UserConsentVerifier::CheckAvailabilityAsync()
+                .and_then(|op| op.join())
+                .map(|a| a.0 == 0 /* Available */)
+                .unwrap_or(false);
+            if !avail {
+                return "not_available".to_string();
+            }
+            let msg = windows::core::HSTRING::from("验证本机身份后才能查看密码");
+            let verified = UserConsentVerifier::RequestVerificationAsync(&msg)
+                .and_then(|op| op.join())
+                .map(|r| r == UserConsentVerificationResult::Verified)
+                .unwrap_or(false);
+            if verified { "verified".to_string() } else { "denied".to_string() }
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use block2::RcBlock;
+            use objc2::runtime::Bool;
+            use objc2_foundation::{NSError, NSString};
+            use objc2_local_authentication::{LAContext, LAPolicy};
+            let ctx = unsafe { LAContext::new() };
+            // DeviceOwnerAuthentication：Touch ID 可用时走指纹，否则弹登录密码。
+            // 先做可用性预检，未 enroll / 未设置密码直接返回 not_available 让前端降级确认。
+            if unsafe { ctx.canEvaluatePolicy_error(LAPolicy::DeviceOwnerAuthentication) }.is_err() {
+                return "not_available".to_string();
+            }
+            let reason = NSString::from_str("验证本机身份后才能查看密码");
+            let (tx, rx) = std::sync::mpsc::channel::<bool>();
+            let block: RcBlock<dyn Fn(Bool, *mut NSError)> =
+                RcBlock::new(move |ok: Bool, _err: *mut NSError| { let _ = tx.send(ok.as_bool()); });
+            unsafe {
+                ctx.evaluatePolicy_localizedReason_reply(
+                    LAPolicy::DeviceOwnerAuthentication,
+                    &reason,
+                    &block,
+                );
+            }
+            // 等待用户操作（Touch ID / 密码），设 5 分钟上限防止永久挂起
+            match rx.recv_timeout(std::time::Duration::from_secs(300)) {
+                Ok(true) => "verified".to_string(),
+                Ok(false) => "denied".to_string(),
+                Err(_) => "denied".to_string(),
+            }
+        }
+        #[cfg(not(any(windows, target_os = "macos")))]
+        {
+            "not_available".to_string()
+        }
+    });
+    let result = res.await.unwrap_or_else(|_| String::from("denied"));
+    // 验证通过时写入时间戳：pw_reveal / pw_check 据此判断能否返回明文（安全边界后端化）
+    if result == "verified" {
+        let state = app.state::<AppState>();
+        *state.pw_verified_at.lock().unwrap() = now_ts();
+    }
+    result
+}
+
+#[tauri::command]
+fn pw_del(id: String) {
+    pw_delete(&id);
+    let mut list = load_pw_records();
+    list.retain(|r| r.id != id);
+    save_pw_records(&list);
+}
+
+/// 从浏览器导出的密码 CSV 导入（第一列 url/site，第二列 username，第三列 password；
+/// 自动识别带表头的 Chrome / Edge 导出格式）
+#[tauri::command]
+fn pw_import_csv(path: String) -> Result<usize, String> {
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("读取 CSV 失败: {}", e))?;
+    let mut lines = content.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next().ok_or("CSV 是空的")?;
+    let lower = first.to_lowercase();
+    // 带表头（Chrome / Edge 导出格式：name,url,username,password）时跳过表头行
+    let header = lower.contains("username") || lower.contains("password");
+    let mut records = Vec::new();
+    let parse_line = |line: &str| -> Option<(String, String, String)> {
+        let fields = parse_csv_line(line);
+        let (site, username, password) = if fields.len() >= 4
+            && (fields[1].trim().starts_with("http")
+                || fields[0].trim().eq_ignore_ascii_case("name"))
+        {
+            // 四列格式：name, url, username, password
+            (
+                fields[1].trim().to_string(),
+                fields[2].trim().to_string(),
+                fields[3].trim().to_string(),
+            )
+        } else if fields.len() >= 3 {
+            // 三列格式：site, username, password
+            (
+                fields[0].trim().to_string(),
+                fields[1].trim().to_string(),
+                fields[2].trim().to_string(),
+            )
+        } else {
+            return None;
+        };
+        let site = site.trim_start_matches("http://").trim_start_matches("https://").to_string();
+        if site.is_empty() || !site.contains('.') {
+            return None;
+        }
+        Some((site, username, password))
+    };
+    if !header {
+        if let Some((s, u, p)) = parse_line(first) {
+            records.push((s, u, p));
+        }
+    }
+    for line in lines {
+        if let Some((s, u, p)) = parse_line(line) {
+            records.push((s, u, p));
+        }
+    }
+    {
+        let existing = load_pw_records();
+        let mut list = existing.clone();
+        let mut added = 0;
+        for (site, username, password) in records {
+            if password.is_empty() {
+                continue;
+            }
+            if existing.iter().any(|r| r.site == site && r.username == username) {
+                continue;
+            }
+            if list.len() >= 200 {
+                break;
+            }
+            let id = gen_id("pw");
+            let blob = pw_protect(&id, &password)?;
+            list.push(PwRecord { id, site, username, blob, note: String::new() });
+            added += 1;
+        }
+        save_pw_records(&list);
+        Ok(added)
+    }
+}
+
+/// 简易 CSV 解析：支持引号包裹与转义引号
+fn parse_csv_line(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut in_quotes = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    cur.push('"');
+                    chars.next();
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                cur.push(c);
+            }
+        } else if c == '"' {
+            in_quotes = true;
+        } else if c == ',' {
+            out.push(cur.clone());
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    out.push(cur);
+    out
+}
+
 // ==================== 持久化 ====================
 
 fn save_state(app: &AppHandle) {
@@ -4431,7 +5008,7 @@ struct BackupPayload {
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
     #[serde(default)]
-    passwords: Vec<serde_json::Value>,
+    passwords: Vec<PwRecord>,
     settings: Settings,
     downloads: Vec<DownloadInfo>,
 }
@@ -4446,7 +5023,7 @@ fn export_backup(app: AppHandle) -> String {
         exported_at: now_ts(),
         history: st.history.lock().unwrap().clone(),
         bookmarks: st.bookmarks.lock().unwrap().clone(),
-        passwords: Vec::new(),
+        passwords: load_pw_records(),
         settings: st.settings.lock().unwrap().clone(),
         downloads: st.downloads.lock().unwrap().clone(),
     };
@@ -4525,6 +5102,16 @@ fn import_backup(app: AppHandle, path: String) -> bool {
         for b in payload.bookmarks {
             if !list.iter().any(|x| x.url == b.url) { list.push(b); }
         }
+    }
+    // 密码：按 site + username 去重（blob 为 DPAPI/钥匙串密文，仅同机同账户可解）
+    {
+        let mut list = load_pw_records();
+        for pw in payload.passwords {
+            if !list.iter().any(|x| x.site == pw.site && x.username == pw.username) {
+                list.push(pw);
+            }
+        }
+        save_pw_records(&list);
     }
     // 设置：用户主动导入，以备份为准整体覆盖
     *st.settings.lock().unwrap() = payload.settings;
@@ -5058,6 +5645,16 @@ fn desktop_run() {
             toggle_translate,
             translate_text,
             import_bookmarks,
+            pw_list,
+            pw_match,
+            pw_reveal,
+            pw_check,
+            pw_confirm_insecure,
+            pw_add,
+            pw_update,
+            pw_del,
+            pw_import_csv,
+            verify_user_consent,
             force_close_app,
             navigate_new_tab,
             toggle_reader,

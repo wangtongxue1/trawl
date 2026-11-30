@@ -1916,8 +1916,17 @@ const PAGE_BRIDGE: &str = r#"
     if (!pass) return;
     var key = location.hostname + '|' + user + '|' + pass.length;
     if (pwOfferedKey === key) return;
-    pwInv('pw_should_offer', { host: location.hostname, username: user, password: pass }).then(function (should) {
-      if (!should) return;
+    // 「永不保存」站点用 localStorage 记录（前端侧，避免新增后端命令）
+    var neverList = [];
+    try { neverList = JSON.parse(localStorage.getItem('trawl-pw-never') || '[]'); } catch (e) {}
+    if (neverList.indexOf(location.hostname) >= 0) return;
+    // 是否已存过：复用 pw_list（已有 ACL 权限）在前端比对
+    pwInv('pw_list', {}).then(function (list) {
+      var dup = (list || []).some(function (r) {
+        var rh = (r.site || '').replace(/^https?:\/\//,'').split('/')[0].replace(/^www\./,'').toLowerCase();
+        return rh === location.hostname.toLowerCase() && r.username === user;
+      });
+      if (dup) return;
       pwOfferedKey = key;
       showSaveBar(user, pass);
     }).catch(function () {});
@@ -1950,7 +1959,7 @@ const PAGE_BRIDGE: &str = r#"
     document.body.appendChild(bar);
     pwSaveBar = bar;
     btnSave.onclick = function () {
-      pwInv('pw_save', { host: location.hostname, username: user, password: pass }).then(function () {
+      pwInv('pw_add', { site: location.hostname, username: user, password: pass, note: '' }).then(function () {
         var t = document.createElement('div');
         t.textContent = '已保存';
         t.style.cssText = 'position:absolute;right:15px;top:12px;font-size:11px;color:#10b981';
@@ -1960,7 +1969,12 @@ const PAGE_BRIDGE: &str = r#"
     };
     btnLater.onclick = function () { closeSaveBar(); };
     btnNever.onclick = function () {
-      pwInv('pw_never_site', { host: location.hostname }).then(closeSaveBar).catch(closeSaveBar);
+      try {
+        var nl = JSON.parse(localStorage.getItem('trawl-pw-never') || '[]');
+        if (nl.indexOf(location.hostname) < 0) nl.push(location.hostname);
+        localStorage.setItem('trawl-pw-never', JSON.stringify(nl));
+      } catch (e) {}
+      closeSaveBar();
     };
   }
 
@@ -3624,6 +3638,7 @@ fn pw_host_of(site: &str) -> String {
     s.trim_start_matches("www.").to_lowercase()
 }
 
+
 /// 「永不保存」站点名单：用户在该站点点「永不」后不再提示
 fn load_pw_never() -> Vec<String> {
     load_json_list::<String>(PW_NEVER_FILE).unwrap_or_default()
@@ -3634,50 +3649,16 @@ fn save_pw_never(list: &[String]) {
     }
 }
 
-/// 判断当前表单凭据是否值得提示保存（Edge 式「询问保存」的前置判断）：
-/// 站点有效、用户名或密码非空、未保存过相同凭据、未被「永不保存」拉黑。
-#[tauri::command]
-fn pw_should_offer(host: String, username: String, password: String) -> bool {
-    let h = pw_host_of(&host);
-    if h.is_empty() || !h.contains('.') { return false; }
-    if password.is_empty() { return false; }
-    if load_pw_never().iter().any(|x| pw_host_of(x) == h) { return false; }
-    !load_pw_records().iter().any(|r| {
-        pw_host_of(&r.site) == h && r.username == username
-    })
-}
 
-/// 把站点加入「永不保存」名单
-#[tauri::command]
-fn pw_never_site(host: String) {
-    let h = pw_host_of(&host);
-    if h.is_empty() { return; }
-    let mut list = load_pw_never();
-    if !list.contains(&h) { list.push(h); save_pw_never(&list); }
-}
 
-/// 网页提交表单时直接保存凭据（host 用 location.hostname，避免用户手填）
-#[tauri::command]
-fn pw_save(host: String, username: String, password: String) -> Result<(), String> {
-    let site = pw_host_of(&host);
-    if site.is_empty() || !site.contains('.') { return Err("无效的站点".into()); }
-    if password.is_empty() { return Err("密码为空".into()); }
-    let mut list = load_pw_records();
-    if list.len() >= 200 { return Err("密码条目已达上限（200）".into()); }
-    if list.iter().any(|r| pw_host_of(&r.site) == site && r.username == username) { return Ok(()); }
-    let id = gen_id("pw");
-    let blob = pw_protect(&id, &password)?;
-    list.push(PwRecord { id, site, username, blob, note: String::new() });
-    save_pw_records(&list);
-    Ok(())
-}
 
 /// 网页密码自动填充：按当前站点 host 找匹配账号（只回元数据，明文仍需 pw_reveal 验证后取）
 #[tauri::command]
 fn pw_match(host: String) -> Vec<PwEntry> {
     let target = pw_host_of(&host);
+    debug_log(&format!("[PWDBG] pw_match called host='{}' normalized='{}'", host, target));
     if target.is_empty() { return Vec::new(); }
-    load_pw_records()
+    let out: Vec<PwEntry> = load_pw_records()
         .into_iter()
         .filter(|r| {
             let h = pw_host_of(&r.site);
@@ -3690,7 +3671,9 @@ fn pw_match(host: String) -> Vec<PwEntry> {
             password: String::new(),
             note: r.note,
         })
-        .collect()
+        .collect();
+    debug_log(&format!("[PWDBG] pw_match result count={}", out.len()));
+    out
 }
 
 /// 密码显示有效期（秒）：验证通过后 5 分钟内可取明文
@@ -5816,9 +5799,6 @@ fn desktop_run() {
             import_bookmarks,
             pw_list,
             pw_match,
-            pw_should_offer,
-            pw_never_site,
-            pw_save,
             pw_reveal,
             pw_check,
             pw_confirm_insecure,

@@ -135,6 +135,7 @@
     "allow-zoom-page",
     "core:default",
     "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-fullscreen",
     "core:window:allow-start-dragging"
   ]
 }

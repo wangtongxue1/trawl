@@ -1309,7 +1309,15 @@ listen('shortcut', (ev) => {
   else if (what === 'reopen_tab') reopenClosedTab();
 });
 
+// 全屏状态（启动即全屏，见 lib.rs setup 的 set_fullscreen）；F11 切换。
+let isFullscreen = true;
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F11') {
+    e.preventDefault();
+    isFullscreen = !isFullscreen;
+    invoke('plugin:window|set_fullscreen', { fullscreen: isFullscreen }).catch(() => {});
+    return;
+  }
   // 修饰键按平台判断：macOS 认 ⌘(metaKey)，Windows 认 Ctrl(ctrlKey)；
   // otherMod 排除另一个平台的修饰键，避免 ⌘A / Ctrl+A 这类编辑操作被当成浏览器快捷键。
   const modKey = IS_MAC ? e.metaKey : e.ctrlKey;

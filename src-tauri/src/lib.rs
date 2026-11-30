@@ -3790,16 +3790,47 @@ fn pw_update(id: String, username: String, password: String, note: Option<String
 /// 密码管理工具进入站点详情前必须通过。返回 verified / not_available / denied。
 #[tauri::command]
 async fn verify_user_consent(app: AppHandle) -> String {
-    // 弹 Windows Hello / 凭据 UI 前先把主窗口置前：凭据对话框会以当前前台窗口为
-    // 宿主，如果焦点还停在网页 WebView 子窗口或后台，弹窗可能被主窗口挡在后面。
-    // 先 show + set_focus，让凭据 UI 挂到前台窗口并显示在最上层。
-    #[cfg(desktop)]
+    // 弹 Windows Hello / 凭据 UI 前强制把主窗口置为系统前台窗口。
+    // 单纯 Tauri set_focus() 受 Windows 前台锁定策略限制经常不生效，导致凭据
+    // 对话框挂到后台窗口、被主窗口挡住。这里用原生 API + AttachThreadInput
+    // 绕过前台锁：把当前线程临时附加到前台线程，再 SetForegroundWindow。
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+            SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        if let Some(w) = app.get_window("main") {
+            if let Ok(hwnd) = w.hwnd() {
+                let _ = w.show();
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let fg = GetForegroundWindow();
+                    let cur_tid = GetCurrentThreadId();
+                    let fg_tid = GetWindowThreadProcessId(fg, None);
+                    if fg_tid != 0 && fg_tid != cur_tid {
+                        let _ = AttachThreadInput(cur_tid, fg_tid, true);
+                        let _ = BringWindowToTop(hwnd);
+                        let _ = SetForegroundWindow(hwnd);
+                        let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                    } else {
+                        let _ = BringWindowToTop(hwnd);
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
     {
         if let Some(w) = app.get_window("main") {
             let _ = w.show();
             let _ = w.set_focus();
         }
     }
+    // 给系统一点时间完成窗口切换，再弹凭据 UI
+    std::thread::sleep(std::time::Duration::from_millis(120));
     let res = tauri::async_runtime::spawn_blocking(|| {
         #[cfg(windows)]
         {
@@ -5951,6 +5982,9 @@ fn desktop_run() {
                     let _ = window.center();
                 }
             }
+            // 启动即全屏（沉浸式）：占满屏幕。自定义 chrome（标签栏/地址栏）在
+            // webview 内，全屏后仍可见；Alt+F4 / F11 可退出全屏。
+            let _ = window.set_fullscreen(true);
             let size = window.inner_size().unwrap_or_default();
             debug_log("=== setup: main window created, adding chrome webview ===");
             // 初始化内容区布局（逻辑像素），避免第一帧标签页用 800x600 的默认值

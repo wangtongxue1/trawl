@@ -429,7 +429,8 @@ function buildBmFolderChip(node) {
   const el = document.createElement('div');
   el.className = 'bm-folder';
   el.dataset.folder = node.path;
-  el.innerHTML = `<span class="bf-ico">📁</span><span class="bf-name"></span><span class="bf-count">${node.count}</span>`;
+  // 统一线框文件夹图标（不用 emoji，保持简洁）
+  el.innerHTML = `<span class="bf-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="bf-name"></span><span class="bf-count">${node.count}</span>`;
   el.querySelector('.bf-name').textContent = node.name;
   el.title = `${node.name}（${node.count} 个书签，点击展开）`;
   el.setAttribute('role', 'button');

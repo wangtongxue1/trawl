@@ -1759,14 +1759,16 @@ const PAGE_BRIDGE: &str = r#"
     catch (e) { return Promise.reject(e); }
   };
   var pwPanel = null, pwSaveBar = null, pwCands = [], pwActiveField = null;
-  var pwLastFocus = 0, pwOfferedKey = '';
+  var pwLastFocus = {}, pwOfferedKey = '';
 
   function fieldKind(el) {
     if (!el || el.tagName !== 'INPUT') return '';
     var type = (el.type || 'text').toLowerCase();
-    if (type === 'password') return 'password';
     var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.placeholder || '')).toLowerCase();
-    if (/user|login|account|email|uname|用户名|账号|邮箱/.test(hint)) return 'username';
+    // 密码框：type=password，或 text 框但名字/占位符像密码（国内后台常见自定义密码框）
+    var pwCn = '密' + '码';
+    if (type === 'password' || /pass(word)?|pwd/.test(hint) || hint.indexOf(pwCn) >= 0) return 'password';
+    if (/user|login|account|email|uname|username|用户名|账号|邮箱/.test(hint)) return 'username';
     return '';
   }
   function findFields(el) {
@@ -1800,10 +1802,13 @@ const PAGE_BRIDGE: &str = r#"
     return pwInv('pw_reveal', { id: id }).catch(function (err) {
       return pwInv('verify_user_consent').then(function (r) {
         if (r === 'verified') return pwInv('pw_reveal', { id: id });
-        if (r === 'not_available') {
-          if (window.confirm('本机未配置 Windows Hello / PIN。\n仍要填入密码吗？')) {
-            return pwInv('pw_confirm_insecure').then(function () { return pwInv('pw_reveal', { id: id }); });
-          }
+        // not_available（未配 Hello）或 denied（用户取消）：都给一次降级确认，
+        // 避免"点了没反应"——Edge 在无生物识别时也是弹确认后填入。
+        var msg = r === 'denied'
+          ? '本机身份验证未通过。\n仍要填入已保存的密码吗？'
+          : '本机未配置 Windows Hello / PIN。\n仍要填入密码吗？';
+        if (window.confirm(msg)) {
+          return pwInv('pw_confirm_insecure').then(function () { return pwInv('pw_reveal', { id: id }); });
         }
         throw err;
       });
@@ -1817,23 +1822,42 @@ const PAGE_BRIDGE: &str = r#"
       if (f.pw) setVal(f.pw, plain);
       else setVal(field, plain);
       closePwPanel();
-    }).catch(function () { closePwPanel(); });
+    }).catch(function (err) {
+      // 验证失败/取消：浮层里给可见反馈，不再静默消失
+      var msg = '填入失败：' + (String(err && err.message || err || '需要本机验证'));
+      showPwHint(field, msg);
+    });
   }
 
-  // 聚焦密码框：唯一候选自动填入；多个弹列表（Edge 式）
+  // 在输入框附近显示一条短提示（验证失败 / 无保存账号）
+  function showPwHint(el, text) {
+    closePwPanel();
+    var tip = document.createElement('div');
+    tip.id = '__trawl_pw_panel';
+    tip.style.cssText = 'position:absolute;z-index:2147483647;max-width:300px;background:#fff;color:#b42318;border:1px solid #f3c6c0;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:9px 12px;font:12px/1.5 -apple-system,"Segoe UI",sans-serif';
+    tip.textContent = text;
+    document.body.appendChild(tip);
+    pwPanel = tip;
+    var r = el.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 310)) + 'px';
+    tip.style.top = (r.bottom + window.scrollY + 4) + 'px';
+    setTimeout(function () { if (pwPanel === tip) closePwPanel(); }, 3200);
+  }
+
+  // 聚焦登录框：始终弹候选列表（含单个账号），让用户看到并点击填入
   function handleFocus(el) {
     closeSaveBar();
     var now = Date.now();
-    if (now - pwLastFocus < 350) return;
-    pwLastFocus = now;
+    var fieldKey = el.name || el.id || (el.type || 'text');
+    if (now - (pwLastFocus[fieldKey] || 0) < 350) return;
+    pwLastFocus[fieldKey] = now;
     pwInv('pw_match', { host: location.hostname }).then(function (list) {
-      if (!list || !list.length) return;
-      pwCands = list;
-      if (list.length === 1) {
-        // 唯一账号：像 Edge 一样直接填入，无需点击
-        fillCredential(list[0], el);
+      if (!list || !list.length) {
+        // 该站点没存过账号：给一次可见提示，避免"点了没反应"
+        showPwHint(el, '元搜：此网站暂无保存的账号');
         return;
       }
+      pwCands = list;
       showPwPanel(el, list);
     }).catch(function () {});
   }

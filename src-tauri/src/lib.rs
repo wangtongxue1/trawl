@@ -1878,30 +1878,46 @@ const PAGE_BRIDGE: &str = r#"
     }).catch(function () {});
   }
 
+  // 头像配色：按用户名 hash 分配柔和渐变色（同一账号颜色固定，多账号易区分）
+  var PW_AVATAR_COLORS = [
+    ['#5b8def', '#7ba4f5'], ['#10b981', '#34d399'], ['#8b5cf6', '#a78bfa'],
+    ['#f59e0b', '#fbbf24'], ['#ec4899', '#f472b6'], ['#14b8a6', '#2dd4bf'],
+    ['#6366f1', '#818cf8'], ['#ef4444', '#f87171']
+  ];
+  function avatarColor(name) {
+    var h = 0, str = String(name || '?');
+    for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+    return PW_AVATAR_COLORS[h % PW_AVATAR_COLORS.length];
+  }
+
   function showPwPanel(el, list) {
     closePwPanel();
     pwActiveField = el;
     var panel = document.createElement('div');
     panel.id = '__trawl_pw_panel';
-    panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:230px;max-width:330px;background:#fff;color:#1f2329;border:1px solid #e3e7eb;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;font:13px/1.5 -apple-system,"Segoe UI",sans-serif';
+    panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:240px;max-width:340px;background:#fff;color:#1f2329;border:1px solid #e6e9ef;border-radius:12px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:6px;font:13px/1.5 -apple-system,"Segoe UI",sans-serif';
     var head = document.createElement('div');
-    head.textContent = '元搜 · 已保存的账号（选择填入）';
-    head.style.cssText = 'padding:5px 8px 7px;font-size:11px;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:4px';
+    var dot = document.createElement('span');
+    dot.style.cssText = 'display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;margin-right:6px;vertical-align:middle';
+    head.appendChild(dot);
+    head.appendChild(document.createTextNode('元搜 · 已保存的账号（选择填入）'));
+    head.style.cssText = 'padding:6px 8px 8px;font-size:11px;font-weight:500;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:5px';
     panel.appendChild(head);
     list.forEach(function (c) {
       var row = document.createElement('div');
-      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px;border-radius:7px;cursor:pointer';
-      row.onmouseenter = function () { row.style.background = '#f2f6f4'; };
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s';
+      row.onmouseenter = function () { row.style.background = '#f3f5f9'; };
       row.onmouseleave = function () { row.style.background = ''; };
       var ico = document.createElement('span');
       ico.textContent = (c.username || '?').charAt(0).toUpperCase();
-      ico.style.cssText = 'width:26px;height:26px;min-width:26px;border-radius:7px;background:#10b981;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px';
+      var pair = avatarColor(c.username);
+      ico.style.cssText = 'width:30px;height:30px;min-width:30px;border-radius:50%;background:linear-gradient(135deg,' + pair[0] + ',' + pair[1] + ');color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.12);text-transform:uppercase';
       var txt = document.createElement('span');
       txt.style.cssText = 'min-width:0;overflow:hidden';
       var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
-      u.style.cssText = 'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      u.style.cssText = 'font-size:12.5px;font-weight:600;color:#1f2937;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
       var sd = document.createElement('div'); sd.textContent = c.site;
-      sd.style.cssText = 'font-size:10px;color:#98a2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      sd.style.cssText = 'font-size:10.5px;color:#9aa4b2;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
       txt.appendChild(u); txt.appendChild(sd);
       row.appendChild(ico); row.appendChild(txt);
       row.onclick = function () { fillCredential(c, el); };

@@ -95,6 +95,7 @@
     "allow-pw-del",
     "allow-pw-import-csv",
     "allow-pw-list",
+    "allow-pw-match",
     "allow-pw-reveal",
     "allow-pw-update",
     "allow-remove-bookmark",

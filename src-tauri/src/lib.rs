@@ -35,6 +35,7 @@ const BOOKMARK_FOLDERS_FILE: &str = "bookmark_folders.json";
 const HISTORY_FILE: &str = "history.json";
 const EXTENSIONS_FILE: &str = "extensions.json";
 const PASSWORDS_FILE: &str = "passwords.json";
+const PW_NEVER_FILE: &str = "pw-never-sites.json";
 const HISTORY_CAP: usize = 1000;
 const DOWNLOAD_CAP: usize = 60;
 const DEBUG_LOG_MAX: u64 = 512 * 1024;
@@ -1751,9 +1752,15 @@ const PAGE_BRIDGE: &str = r#"
     try { window.__TAURI_INTERNALS__.invoke('page_pressed'); } catch (e) {}
   }, true);
 
-  // ---- 密码自动填充：检测登录表单输入框，网页内直接显示候选浮层 ----
-  // 用 initialization_script 注入，不受页面 CSP 限制；浮层是页面内 DOM，定位天然准确。
-  var pwLast = 0, pwPanel = null, pwCands = [], pwActiveField = null;
+  // ---- 密码助手（Edge 式）：自动填充 + 询问保存 ----
+  // 注入脚本，不受页面 CSP 限制；所有浮层是页面内 DOM，定位天然准确。
+  var pwInv = function (cmd, args) {
+    try { return window.__TAURI_INTERNALS__.invoke(cmd, args || {}); }
+    catch (e) { return Promise.reject(e); }
+  };
+  var pwPanel = null, pwSaveBar = null, pwCands = [], pwActiveField = null;
+  var pwLastFocus = 0, pwOfferedKey = '';
+
   function fieldKind(el) {
     if (!el || el.tagName !== 'INPUT') return '';
     var type = (el.type || 'text').toLowerCase();
@@ -1762,100 +1769,190 @@ const PAGE_BRIDGE: &str = r#"
     if (/user|login|account|email|uname|用户名|账号|邮箱/.test(hint)) return 'username';
     return '';
   }
-  function closePwPanel() {
-    if (pwPanel) { pwPanel.remove(); pwPanel = null; }
-  }
-  function showPwPanel(el) {
-    closePwPanel();
-    pwActiveField = el;
-    var inv = window.__TAURI_INTERNALS__.invoke;
-    inv('pw_match', { host: location.hostname }).then(function (list) {
-      if (!list || !list.length) return;
-      pwCands = list;
-      var panel = document.createElement('div');
-      panel.id = '__trawl_pw_panel';
-      panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:220px;max-width:320px;background:#fff;color:#1f2329;border:1px solid #e3e7eb;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none';
-      var head = document.createElement('div');
-      head.textContent = '元搜 · 已保存的账号';
-      head.style.cssText = 'padding:5px 8px 7px;font-size:11px;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:4px';
-      panel.appendChild(head);
-      list.forEach(function (c) {
-        var row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px;border-radius:7px;cursor:pointer';
-        row.onmouseenter = function(){ row.style.background='#f2f6f4'; };
-        row.onmouseleave = function(){ row.style.background=''; };
-        var ico = document.createElement('span');
-        ico.textContent = (c.username || '?').charAt(0).toUpperCase();
-        ico.style.cssText = 'width:26px;height:26px;min-width:26px;border-radius:7px;background:#10b981;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px';
-        var txt = document.createElement('span');
-        txt.style.cssText = 'min-width:0;overflow:hidden';
-        var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
-        u.style.cssText = 'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        var s = document.createElement('div'); s.textContent = c.site;
-        s.style.cssText = 'font-size:10px;color:#98a2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        txt.appendChild(u); txt.appendChild(s);
-        row.appendChild(ico); row.appendChild(txt);
-        row.onclick = function () { fillCredential(c, el); };
-        panel.appendChild(row);
-      });
-      document.body.appendChild(panel);
-      pwPanel = panel;
-      // 定位：输入框下方，右对齐不超出视口
-      var r = el.getBoundingClientRect();
-      var left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 12);
-      var top = r.bottom + window.scrollY + 4;
-      panel.style.left = Math.max(8, left) + 'px';
-      panel.style.top = top + 'px';
-    }).catch(function () {});
-  }
-  function fillCredential(c, field) {
-    var inv = window.__TAURI_INTERNALS__.invoke;
-    // 取明文前处理验证：用户关了验证走 confirm_insecure，否则先试 reveal，失败再触发系统验证
-    function reveal() {
-      return inv('pw_reveal', { id: c.id }).catch(function (err) {
-        var needVerify = localStorage.getItem('trawl-pw-verify') !== '0';
-        if (!needVerify) return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
-        return inv('verify_user_consent').then(function (r) {
-          if (r === 'verified') return inv('pw_reveal', { id: c.id });
-          if (r === 'not_available') {
-            if (window.confirm('本机未配置 Windows Hello / PIN。\n仍要自动填入密码吗？')) {
-              return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
-            }
-          }
-          throw err;
-        });
-      });
+  function findFields(el) {
+    var form = el.closest ? el.closest('form') : null;
+    var root = form || document;
+    var all = root.querySelectorAll('input');
+    var pw = null, user = null;
+    for (var i = 0; i < all.length; i++) {
+      var t = (all[i].type || 'text').toLowerCase();
+      if (t === 'password' && !pw) pw = all[i];
+      if (!user && (t === 'email' || /user|login|account|uname|username/.test(
+          ((all[i].name || '') + ' ' + (all[i].id || '') + ' ' + (all[i].getAttribute('autocomplete') || '')).toLowerCase()))) user = all[i];
     }
-    reveal().then(function (plain) {
-      // 找到同表单里的用户名框和密码框
-      var form = field.closest('form') || document;
-      var userEl = form.querySelector('input[type=text][autocomplete*=username],input[type=text][name*=user],input[type=email],input[id*=user],input[id*=login]');
-      var pwEl = form.querySelector('input[type=password]');
-      function setVal(input, val) {
-        if (!input) return;
-        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(input, val);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
-      }
-      if (userEl) setVal(userEl, c.username || '');
-      if (pwEl) setVal(pwEl, plain);
+    return { pw: pw, user: user };
+  }
+  function closePwPanel() { if (pwPanel) { pwPanel.remove(); pwPanel = null; } }
+  function closeSaveBar() { if (pwSaveBar) { pwSaveBar.remove(); pwSaveBar = null; } }
+
+  function setVal(input, val) {
+    if (!input) return;
+    try {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) { input.value = val; }
+  }
+
+  // 取明文：先尝试 reveal（5 分钟内验证过可直接取），否则触发系统验证
+  function revealWithVerify(id) {
+    return pwInv('pw_reveal', { id: id }).catch(function (err) {
+      return pwInv('verify_user_consent').then(function (r) {
+        if (r === 'verified') return pwInv('pw_reveal', { id: id });
+        if (r === 'not_available') {
+          if (window.confirm('本机未配置 Windows Hello / PIN。\n仍要填入密码吗？')) {
+            return pwInv('pw_confirm_insecure').then(function () { return pwInv('pw_reveal', { id: id }); });
+          }
+        }
+        throw err;
+      });
+    });
+  }
+
+  function fillCredential(c, field) {
+    var f = findFields(field);
+    revealWithVerify(c.id).then(function (plain) {
+      if (f.user) setVal(f.user, c.username || '');
+      if (f.pw) setVal(f.pw, plain);
       else setVal(field, plain);
       closePwPanel();
     }).catch(function () { closePwPanel(); });
   }
-  function reportPwField(el) {
-    var kind = fieldKind(el);
-    if (!kind) return;
+
+  // 聚焦密码框：唯一候选自动填入；多个弹列表（Edge 式）
+  function handleFocus(el) {
+    closeSaveBar();
     var now = Date.now();
-    if (now - pwLast < 400) return;
-    pwLast = now;
-    showPwPanel(el);
+    if (now - pwLastFocus < 350) return;
+    pwLastFocus = now;
+    pwInv('pw_match', { host: location.hostname }).then(function (list) {
+      if (!list || !list.length) return;
+      pwCands = list;
+      if (list.length === 1) {
+        // 唯一账号：像 Edge 一样直接填入，无需点击
+        fillCredential(list[0], el);
+        return;
+      }
+      showPwPanel(el, list);
+    }).catch(function () {});
   }
-  document.addEventListener('focusin', function (e) { reportPwField(e.target); }, true);
+
+  function showPwPanel(el, list) {
+    closePwPanel();
+    pwActiveField = el;
+    var panel = document.createElement('div');
+    panel.id = '__trawl_pw_panel';
+    panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:230px;max-width:330px;background:#fff;color:#1f2329;border:1px solid #e3e7eb;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;font:13px/1.5 -apple-system,"Segoe UI",sans-serif';
+    var head = document.createElement('div');
+    head.textContent = '元搜 · 已保存的账号（选择填入）';
+    head.style.cssText = 'padding:5px 8px 7px;font-size:11px;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:4px';
+    panel.appendChild(head);
+    list.forEach(function (c) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px;border-radius:7px;cursor:pointer';
+      row.onmouseenter = function () { row.style.background = '#f2f6f4'; };
+      row.onmouseleave = function () { row.style.background = ''; };
+      var ico = document.createElement('span');
+      ico.textContent = (c.username || '?').charAt(0).toUpperCase();
+      ico.style.cssText = 'width:26px;height:26px;min-width:26px;border-radius:7px;background:#10b981;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px';
+      var txt = document.createElement('span');
+      txt.style.cssText = 'min-width:0;overflow:hidden';
+      var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
+      u.style.cssText = 'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      var sd = document.createElement('div'); sd.textContent = c.site;
+      sd.style.cssText = 'font-size:10px;color:#98a2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      txt.appendChild(u); txt.appendChild(sd);
+      row.appendChild(ico); row.appendChild(txt);
+      row.onclick = function () { fillCredential(c, el); };
+      panel.appendChild(row);
+    });
+    document.body.appendChild(panel);
+    pwPanel = panel;
+    var r = el.getBoundingClientRect();
+    var left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 12);
+    var top = r.bottom + window.scrollY + 4;
+    panel.style.left = Math.max(8, left) + 'px';
+    panel.style.top = top + 'px';
+  }
+
+  // Edge 式「询问保存」：提交/离开密码框后判断新凭据，弹气泡让用户选
+  function offerSave() {
+    // 全局找同一表单/页面里的用户名+密码
+    var pwEl = null, userEl = null;
+    var all = document.querySelectorAll('input[type=password]');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].value && all[i].offsetParent !== null) { pwEl = all[i]; break; }
+    }
+    if (!pwEl) return;
+    var around = findFields(pwEl);
+    userEl = around.user;
+    var user = userEl ? userEl.value.trim() : '';
+    var pass = pwEl.value;
+    if (!pass) return;
+    var key = location.hostname + '|' + user + '|' + pass.length;
+    if (pwOfferedKey === key) return;
+    pwInv('pw_should_offer', { host: location.hostname, username: user, password: pass }).then(function (should) {
+      if (!should) return;
+      pwOfferedKey = key;
+      showSaveBar(user, pass);
+    }).catch(function () {});
+  }
+
+  function showSaveBar(user, pass) {
+    closeSaveBar();
+    var bar = document.createElement('div');
+    bar.id = '__trawl_save_bar';
+    bar.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:22px;min-width:270px;max-width:360px;background:#fff;color:#1f2329;border:1px solid #dfe4ea;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.22);padding:13px 15px;font:13px/1.55 -apple-system,"Segoe UI",sans-serif';
+    var title = document.createElement('div');
+    title.textContent = '保存此网站的密码？';
+    title.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:3px';
+    var desc = document.createElement('div');
+    desc.textContent = (user || '(无用户名)') + ' · ' + location.hostname;
+    desc.style.cssText = 'font-size:11px;color:#8a94a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:10px';
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:7px;align-items:center';
+    var btnSave = document.createElement('button');
+    btnSave.textContent = '保存';
+    btnSave.style.cssText = 'border:0;background:#10b981;color:#fff;border-radius:7px;padding:6px 15px;font:600 12px inherit;cursor:pointer';
+    var btnLater = document.createElement('button');
+    btnLater.textContent = '忽略';
+    btnLater.style.cssText = 'border:1px solid #d8dee6;background:#fff;color:#536072;border-radius:7px;padding:6px 12px;font:12px inherit;cursor:pointer';
+    var btnNever = document.createElement('button');
+    btnNever.textContent = '永不';
+    btnNever.style.cssText = 'border:0;background:transparent;color:#98a2b3;border-radius:7px;padding:6px 8px;font:12px inherit;cursor:pointer';
+    row.appendChild(btnSave); row.appendChild(btnLater); row.appendChild(btnNever);
+    bar.appendChild(title); bar.appendChild(desc); bar.appendChild(row);
+    document.body.appendChild(bar);
+    pwSaveBar = bar;
+    btnSave.onclick = function () {
+      pwInv('pw_save', { host: location.hostname, username: user, password: pass }).then(function () {
+        var t = document.createElement('div');
+        t.textContent = '已保存';
+        t.style.cssText = 'position:absolute;right:15px;top:12px;font-size:11px;color:#10b981';
+        bar.appendChild(t);
+        setTimeout(closeSaveBar, 900);
+      }).catch(function () { closeSaveBar(); });
+    };
+    btnLater.onclick = function () { closeSaveBar(); };
+    btnNever.onclick = function () {
+      pwInv('pw_never_site', { host: location.hostname }).then(closeSaveBar).catch(closeSaveBar);
+    };
+  }
+
+  document.addEventListener('focusin', function (e) {
+    if (fieldKind(e.target) === 'password' || fieldKind(e.target) === 'username') handleFocus(e.target);
+  }, true);
+  document.addEventListener('submit', function (e) {
+    // 表单提交时给一帧让最终值写入，再判断是否提示保存
+    setTimeout(offerSave, 120);
+  }, true);
+  // 密码框失焦时也可能已经输完（部分登录不用 form submit）
+  document.addEventListener('focusout', function (e) {
+    if (fieldKind(e.target) === 'password') setTimeout(offerSave, 200);
+  }, true);
   document.addEventListener('click', function (e) {
     if (pwPanel && !pwPanel.contains(e.target) && !fieldKind(e.target)) closePwPanel();
-    else reportPwField(e.target);
   }, true);
 })();
 "#;
@@ -3501,6 +3598,54 @@ fn pw_host_of(site: &str) -> String {
     let s = s.split('?').next().unwrap_or(s);
     let s = s.split(':').next().unwrap_or(s);
     s.trim_start_matches("www.").to_lowercase()
+}
+
+/// 「永不保存」站点名单：用户在该站点点「永不」后不再提示
+fn load_pw_never() -> Vec<String> {
+    load_json_list::<String>(PW_NEVER_FILE).unwrap_or_default()
+}
+fn save_pw_never(list: &[String]) {
+    if let Ok(json) = serde_json::to_string(list) {
+        if let Err(e) = write_atomic(&data_root().join(PW_NEVER_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
+    }
+}
+
+/// 判断当前表单凭据是否值得提示保存（Edge 式「询问保存」的前置判断）：
+/// 站点有效、用户名或密码非空、未保存过相同凭据、未被「永不保存」拉黑。
+#[tauri::command]
+fn pw_should_offer(host: String, username: String, password: String) -> bool {
+    let h = pw_host_of(&host);
+    if h.is_empty() || !h.contains('.') { return false; }
+    if password.is_empty() { return false; }
+    if load_pw_never().iter().any(|x| pw_host_of(x) == h) { return false; }
+    !load_pw_records().iter().any(|r| {
+        pw_host_of(&r.site) == h && r.username == username
+    })
+}
+
+/// 把站点加入「永不保存」名单
+#[tauri::command]
+fn pw_never_site(host: String) {
+    let h = pw_host_of(&host);
+    if h.is_empty() { return; }
+    let mut list = load_pw_never();
+    if !list.contains(&h) { list.push(h); save_pw_never(&list); }
+}
+
+/// 网页提交表单时直接保存凭据（host 用 location.hostname，避免用户手填）
+#[tauri::command]
+fn pw_save(host: String, username: String, password: String) -> Result<(), String> {
+    let site = pw_host_of(&host);
+    if site.is_empty() || !site.contains('.') { return Err("无效的站点".into()); }
+    if password.is_empty() { return Err("密码为空".into()); }
+    let mut list = load_pw_records();
+    if list.len() >= 200 { return Err("密码条目已达上限（200）".into()); }
+    if list.iter().any(|r| pw_host_of(&r.site) == site && r.username == username) { return Ok(()); }
+    let id = gen_id("pw");
+    let blob = pw_protect(&id, &password)?;
+    list.push(PwRecord { id, site, username, blob, note: String::new() });
+    save_pw_records(&list);
+    Ok(())
 }
 
 /// 网页密码自动填充：按当前站点 host 找匹配账号（只回元数据，明文仍需 pw_reveal 验证后取）
@@ -5647,6 +5792,9 @@ fn desktop_run() {
             import_bookmarks,
             pw_list,
             pw_match,
+            pw_should_offer,
+            pw_never_site,
+            pw_save,
             pw_reveal,
             pw_check,
             pw_confirm_insecure,

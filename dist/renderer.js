@@ -453,18 +453,27 @@ function openBmHere(b) {
 function collectBm(node, acc) { acc.push(...node.bookmarks); for (const c of node.children.values()) collectBm(c, acc); return acc; }
 
 // 生成某个目录的浮层菜单项（Edge 风格：标题行 + 子文件夹 + 去重书签，无灰色域名小字）
-function bmMenuItems(node, depth = 0) {
+function bmMenuItems(node, depth = 0, parentNode = null) {
   const items = [];
-  // 标题行（类 Edge 收藏夹下拉顶部目录名）
+  // 标题行（类 Edge 收藏夹下拉顶部目录名）；有父级时加「返回上一级」入口
   items.push({ label: `${node.name}（${node.count}）`, header: true });
+  if (parentNode) {
+    items.push({
+      label: '返回上一级',
+      icon: '←',
+      run: () => openBmFolderPop(parentNode, window.__bmAnchor, depth - 1, parentNode.__parent || null),
+    });
+    items.push({ sep: true });
+  }
   // 子文件夹在前（Edge 风格）
   const subs = [...node.children.values()].sort((a, b) => a.name.localeCompare(b.name));
   for (const sub of subs) {
+    sub.__parent = node;  // 记住父节点，供下级「返回上一级」使用
     items.push({
       label: sub.name,
       kind: 'folder',
       key: `${sub.count}`,
-      run: () => openBmFolderPop(sub, window.__bmAnchor, depth + 1),
+      run: () => openBmFolderPop(sub, window.__bmAnchor, depth + 1, node),
     });
   }
   if (subs.length) items.push({ sep: true });
@@ -497,11 +506,13 @@ function bmMenuItems(node, depth = 0) {
 }
 
 // 在锚点下方打开目录浮层（x/y 为屏幕坐标；子菜单沿用它并逐层错开）
-function openBmFolderPop(node, anchorRect, depth = 0) {
-  const items = bmMenuItems(node, depth);
+function openBmFolderPop(node, anchorRect, depth = 0, parentNode = null) {
+  const items = bmMenuItems(node, depth, parentNode);
   const w = 236;
-  const x = (anchorRect ? anchorRect.left : 120) + depth * 14;
-  const y = (anchorRect ? anchorRect.bottom + 4 : 120) + depth * 8;
+  // 深层菜单不再逐层右移累积（会跑出屏幕），最多错开 2 层
+  const shift = Math.min(depth, 2);
+  const x = (anchorRect ? anchorRect.left : 120) + shift * 14;
+  const y = (anchorRect ? anchorRect.bottom + 4 : 120) + shift * 8;
   openCtxMenuAt(x, y, items, w);
 }
 // 目录 chip 点击：记录锚点矩形后打开浮层

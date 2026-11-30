@@ -282,6 +282,7 @@ async function build() {
   const zoomPct = Math.round(((active && active.zoom) || 1) * 100);
 
   const items = [
+    /* ---- 标签与窗口（原拆在首尾两组，现合并） ---- */
     { label: '新建标签页', key: 'Ctrl+T', icon: 'i-plus', fn: () => runLocal('new_tab') },
     { label: '恢复上次关闭的标签', key: 'Ctrl+Shift+T', icon: 'i-clock', fn: async () => {
         try {
@@ -292,12 +293,24 @@ async function build() {
         } catch { toast('恢复失败'); setTimeout(close, 800); return; }
         close();
       } },
-    { label: '标签列表', key: 'Ctrl+Shift+L', icon: 'i-side', fn: () => runLocal('open_tablist') },
     { label: '新建窗口', key: 'Ctrl+N', icon: 'i-window', fn: () => runLocal('open_standalone_window', { incognito: false }) },
     { label: '新建无痕窗口', icon: 'i-incognito', fn: () => runLocal('open_standalone_window', { incognito: true }) },
+    { label: '复制标签页', icon: 'i-dup', off: noActive, fn: () => active && runLocal('duplicate_tab', { id: active.id }) },
+    { label: active && active.pinned ? '取消固定标签页' : '固定标签页', icon: 'i-pin', off: noActive, fn: () => active && runLocal('toggle_pin', { id: active.id }) },
+    { label: '关闭其他标签页', icon: 'i-closeothers', off: noActive || tabs.length < 2,
+      fn: async () => {
+        if (!active) return;
+        const ok = await confirmBox('关闭其他标签页？', `除「${active.title || '当前标签'}」外的 ${tabs.length - 1} 个标签页都会被关闭。`, '关闭');
+        if (!ok) return;
+        try { await invoke('close_other_tabs', { id: active.id }); }
+        catch { toast('关闭失败，请重试'); setTimeout(close, 800); return; }
+        close();
+      } },
+    { label: vertical ? '切换为水平标签栏' : '切换为垂直标签栏', icon: 'i-side', fn: () => runLocal('toggle_vertical_tabs') },
     { sep: true },
     { zoom: true, pct: zoomPct },
     { sep: true },
+    /* ---- 收藏与记录（删除浏览数据并入，不再是孤项） ---- */
     { label: '收藏当前页', key: 'Ctrl+D', icon: 'i-star', off: !active || isInternal(active),
       fn: async () => {
         if (!active) return;
@@ -307,14 +320,9 @@ async function build() {
     { label: '收藏夹', key: 'Ctrl+Shift+B', icon: 'i-bookmark', fn: () => runOverlay('ui_action', { what: 'bookmarks' }) },
     { label: '历史记录', key: 'Ctrl+H', icon: 'i-clock', fn: () => runOverlay('ui_action', { what: 'history' }) },
     { label: '下载', key: 'Ctrl+J', icon: 'i-download', fn: () => runOverlay('ui_action', { what: 'downloads' }) },
-  ];
-
-
-  items.push(
-    { sep: true },
     { label: '删除浏览数据', key: 'Ctrl+Shift+Del', icon: 'i-trash', fn: () => runLocal('open_internal', { page: 'settings#privacy-clear' }) },
     { sep: true },
-    { label: '重新加载', key: 'Ctrl+R', icon: 'i-reload', off: isInternal(active), fn: () => runLocal('nav_reload') },
+    /* ---- 页面操作 ---- */
     { label: '在页面上查找', key: 'Ctrl+F', icon: 'i-find', off: isInternal(active), fn: () => runOverlay('ui_action', { what: 'find' }) },
     { label: '翻译此页', icon: 'i-translate', off: !active || isInternal(active),
       fn: async () => {
@@ -351,31 +359,12 @@ async function build() {
       } },
     { label: '打印…', key: 'Ctrl+P', icon: 'i-print', off: !active, fn: () => runLocal('print_page') },
     { sep: true },
-    { label: '复制标签页', icon: 'i-dup', off: noActive, fn: () => active && runLocal('duplicate_tab', { id: active.id }) },
-    { label: active && active.pinned ? '取消固定标签页' : '固定标签页', icon: 'i-pin', off: noActive, fn: () => active && runLocal('toggle_pin', { id: active.id }) },
-    { label: '关闭其他标签页', icon: 'i-closeothers', off: noActive || tabs.length < 2,
-      fn: async () => {
-        if (!active) return;
-        const ok = await confirmBox('关闭其他标签页？', `除「${active.title || '当前标签'}」外的 ${tabs.length - 1} 个标签页都会被关闭。`, '关闭');
-        if (!ok) return;
-        try { await invoke('close_other_tabs', { id: active.id }); }
-        catch { toast('关闭失败，请重试'); setTimeout(close, 800); return; }
-        close();
-      } },
-    { label: vertical ? '切换为水平标签栏' : '切换为垂直标签栏', icon: 'i-side', fn: () => runLocal('toggle_vertical_tabs') },
+    /* ---- 应用（退出并入，不再是孤项） ---- */
     { label: '命令面板', key: 'Ctrl+K', icon: 'i-command', fn: () => runOverlay('ui_action', { what: 'palette' }) },
-    { sep: true },
     { label: '设置', icon: 'i-settings', fn: () => runLocal('open_internal', { page: 'settings' }) },
     { label: '帮助和反馈', icon: 'i-feedback', fn: () => runLocal('open_feedback') },
-    { label: '关于 Trawl 浏览器', icon: 'i-info',
-      fn: async () => {
-        let v = '';
-        try { v = await invoke('get_version'); } catch {}
-        toast('Trawl 元搜浏览器 v' + (v || '0.7.18') + ' · 把浏览器做薄，把搜索做快');
-      } },
-    { sep: true },
     { label: '退出', key: 'Alt+F4', icon: 'i-exit', fn: () => runLocal('exit_app') },
-  );
+  ];
 
   const card = document.getElementById('card');
   card.innerHTML = '';   // 预热浮层会重复 build，先清空，避免菜单项叠加

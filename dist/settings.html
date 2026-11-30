@@ -28,6 +28,8 @@ body {
   background: var(--bg); color: var(--text);
   min-height: 100vh; font-size: 13px;
 }
+/* 设置页不要 theme.css 的极光 blur / 网格伪元素，避免切 accent 卡死 */
+body::before, body::after { content: none !important; display: none !important; }
 svg { display: none; }
 .ic {
   width: 16px; height: 16px; flex-shrink: 0; display: block;

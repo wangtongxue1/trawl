@@ -47,14 +47,36 @@ body[data-bg="dark"] .bm-card, body[data-bg="dark"] #shortcut-grid .sc { border-
 body {
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   background: var(--bg); color: var(--text);
-  min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-  padding-top: 12vh;
+  min-height: 100vh;
+  /* 仪表盘：内容居中成列，顶部呼吸、底部留白 */
+  display: flex; flex-direction: column; align-items: center;
+  padding: 8vh 20px 64px;
 }
-#top { display: flex; align-items: center; gap: 8px; margin-bottom: 26px; }
-#top img { width: 38px; height: 38px; }
-#top .name { font-size: 16px; font-weight: 700; letter-spacing: .5px; }
+#dash { width: min(920px, 94vw); display: flex; flex-direction: column; gap: 22px; }
+/* 顶部：品牌 + 时钟并排 */
+#dash-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 0 4px;
+}
+#top { display: flex; align-items: center; gap: 10px; }
+#top img { width: 34px; height: 34px; }
+#top .name { font-size: 15px; font-weight: 700; letter-spacing: .5px; }
 #top .name b { color: var(--accent); }
-#slogan { font-size: 12px; color: var(--text-dim); margin-top: 4px; }
+#slogan { font-size: 11px; color: var(--text-dim); margin-top: 3px; }
+#clock { text-align: right; }
+#clock-time {
+  font-size: 32px; font-weight: 200; letter-spacing: 1px;
+  color: var(--text); line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+#clock-date { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
+/* 搜索卡片（仪表盘主卡） */
+#search-card {
+  width: 100%;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-field, 14px); padding: 16px 18px;
+  box-shadow: var(--shadow-md);
+}
 /* 无痕窗口标识：固定角标，提醒不写入本产品历史记录，但 Cookie 仍可能共享 */
 #incognito-badge {
   position: fixed; top: 14px; right: 18px; z-index: 10;
@@ -80,7 +102,6 @@ body {
   box-shadow: var(--shadow-md);
 }
 #search-row { display: flex; align-items: center; gap: 0; }
-/* 引擎改成圆形图标按钮：select 透明覆盖，保留原生选择能力 */
 #engine-wrap {
   position: relative;
   width: 34px; height: 34px;
@@ -142,22 +163,60 @@ body {
 #engine-pill:hover { border-color: var(--accent); color: var(--accent); }
 #hint { margin-left: auto; }
 
-#shortcuts { width: min(620px, 86vw); margin-top: 36px; }
-.section-title { font-size: 12px; color: var(--text-dim); margin-bottom: 10px; }
-#shortcut-grid { display: flex; gap: 8px; flex-wrap: wrap; }
-.shortcut {
-  width: 76px; padding: 12px 0 10px; border-radius: 12px;
-  background: var(--card); border: 1px solid var(--border);
-  text-align: center; cursor: pointer; font-size: 11px; color: var(--text-dim);
+/* 仪表盘双栏：常用站点 + 书签 */
+#dash-grid {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
 }
-.shortcut:hover { border-color: var(--accent); color: var(--text); }
+.dash-card {
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-lg, 14px); padding: 16px 18px 18px;
+  box-shadow: var(--shadow-sm);
+  min-height: 200px;
+}
+.dash-card h3 {
+  font-size: 12px; font-weight: 600; color: var(--text-dim);
+  letter-spacing: .5px; margin-bottom: 14px;
+  display: flex; align-items: center; justify-content: space-between;
+}
+.dash-card h3 .more {
+  font-size: 11px; font-weight: 400; color: var(--accent); cursor: pointer;
+}
+.dash-card h3 .more:hover { text-decoration: underline; }
+#shortcut-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.shortcut {
+  padding: 14px 6px 12px; border-radius: var(--r-md, 10px);
+  background: var(--bg); border: 1px solid transparent;
+  text-align: center; cursor: pointer; font-size: 11px; color: var(--text-dim);
+  transition: border-color .16s, background .16s;
+}
+.shortcut:hover { border-color: var(--accent); color: var(--text); background: var(--card); }
 .shortcut .ic {
-  width: 32px; height: 32px; margin: 0 auto 7px; border-radius: 9px;
+  width: 34px; height: 34px; margin: 0 auto 8px; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
-  color: #fff; font-size: 12px; font-weight: 700;
+  color: #fff; font-size: 13px; font-weight: 700;
   overflow: hidden;
 }
 .shortcut .ic img { width: 22px; height: 22px; object-fit: contain; }
+/* 书签列表 */
+#bm-list { display: flex; flex-direction: column; gap: 2px; }
+.bm-row {
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 8px; border-radius: var(--r-sm, 8px);
+  font-size: 12px; cursor: pointer;
+}
+.bm-row:hover { background: var(--bg); }
+.bm-row .bm-ico {
+  width: 20px; height: 20px; min-width: 20px; border-radius: 6px;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 10px; font-weight: 700;
+}
+.bm-row .bm-title {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; color: var(--text);
+}
+.bm-row .bm-host { font-size: 10px; color: var(--text-dim); flex-shrink: 0; }
+.bm-empty { color: var(--text-dim); font-size: 12px; padding: 16px 4px; text-align: center; line-height: 1.7; }
+.bm-empty a { color: var(--accent); cursor: pointer; }
 
 /* 书签卡片 / 快捷格子（与上方 body[data-bg="dark"] 覆盖的选择器配对） */
 .bm-card, #shortcut-grid .sc {
@@ -165,42 +224,60 @@ body {
   margin-bottom: 6px; font-size: 12px; cursor: pointer; }
 .empty { color: var(--text-dim); font-size: 12px; padding: 10px; }
 
-#foot { position: fixed; bottom: 18px; font-size: 11px; color: var(--text-dim); }
+#foot { position: fixed; bottom: 14px; font-size: 11px; color: var(--text-dim); }
 #foot b { color: var(--accent); }
+
+@media (max-width: 680px) {
+  #dash-grid { grid-template-columns: 1fr; }
+  #dash-head { flex-direction: column; align-items: flex-start; gap: 10px; }
+  #clock { text-align: left; }
+}
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
 </head>
 <body>
   <div id="incognito-badge" hidden>无痕窗口</div>
-  <div id="clock">
-    <div id="clock-time">--:--</div>
-    <div id="clock-date"></div>
-  </div>
-
-  <div id="top">
-    <img src="logo/trawl-icon.svg" alt="Trawl">
-    <div>
-      <div class="name"><b>Trawl</b> 元搜浏览器</div>
-      <div id="slogan">把浏览器做薄，把搜索做快</div>
-    </div>
-  </div>
-
-  <div id="search-card">
-    <div id="search-row">
-      <div id="engine-wrap">
-        <div id="engine-icon" title="切换搜索引擎"></div>
-        <select id="engine-select" title="搜索引擎"></select>
+  <div id="dash">
+    <!-- 顶部：品牌 + 时钟 -->
+    <div id="dash-head">
+      <div id="top">
+        <img src="logo/trawl-icon.svg" alt="Trawl">
+        <div>
+          <div class="name"><b>Trawl</b> 元搜浏览器</div>
+          <div id="slogan">把浏览器做薄，把搜索做快</div>
+        </div>
       </div>
-      <input id="search-input" type="text" spellcheck="false"
-             placeholder="搜索或输入网址">
-      <button id="send" title="打开"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      <div id="clock">
+        <div id="clock-time">--:--</div>
+        <div id="clock-date"></div>
+      </div>
     </div>
-  </div>
 
-  <div id="shortcuts">
-    <div class="section-title">常用</div>
-    <div id="shortcut-grid"></div>
+    <!-- 搜索主卡 -->
+    <div id="search-card">
+      <div id="search-row">
+        <div id="engine-wrap">
+          <div id="engine-icon" title="切换搜索引擎"></div>
+          <select id="engine-select" title="搜索引擎"></select>
+        </div>
+        <input id="search-input" type="text" spellcheck="false"
+               placeholder="搜索或输入网址">
+        <button id="send" title="打开"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+      </div>
+    </div>
+
+    <!-- 仪表盘双栏 -->
+    <div id="dash-grid">
+      <div class="dash-card" id="shortcuts">
+        <h3>常用站点 <span class="more" id="more-sites">管理 ›</span></h3>
+        <div id="shortcut-grid"></div>
+      </div>
+      <div class="dash-card" id="bookmarks-card">
+        <h3>我的书签 <span class="more" id="more-bm">全部 ›</span></h3>
+        <div id="bm-list"></div>
+      </div>
+    </div>
   </div>
 
   <div id="foot"><b>Trawl</b> 元搜浏览器 · Less browser. More search.</div>
@@ -348,6 +425,55 @@ function renderShortcuts() {
   }
 }
 
+/* ==================== 书签卡片 ==================== */
+function bmColor(text) {
+  let h = 0; for (const ch of (text || '★')) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return `hsl(${Math.abs(h) % 360} 55% 52%)`;
+}
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+async function renderBookmarks() {
+  const box = document.getElementById('bm-list');
+  let bms = [];
+  try {
+    const st = await invoke('initial_state');
+    if (st && st.bookmarks) bms = st.bookmarks;
+  } catch {}
+  if (!bms.length) {
+    box.innerHTML = '<div class="bm-empty">还没有书签<br>在页面按 <b>Ctrl+D</b> 收藏，或从设置导入</div>';
+    return;
+  }
+  // 按标题去重，取前 6 个
+  const seen = new Set();
+  const picked = [];
+  for (const b of bms) {
+    const k = (b.title || b.url || '').trim();
+    if (seen.has(k)) continue;
+    seen.add(k); picked.push(b);
+    if (picked.length >= 6) break;
+  }
+  box.innerHTML = '';
+  for (const b of picked) {
+    const row = document.createElement('div');
+    row.className = 'bm-row';
+    row.title = b.url;
+    const ico = document.createElement('span');
+    ico.className = 'bm-ico';
+    ico.textContent = (b.title || '★').charAt(0).toUpperCase();
+    ico.style.background = bmColor(b.title || b.url);
+    const title = document.createElement('span');
+    title.className = 'bm-title';
+    title.textContent = b.title || hostOf(b.url) || '(无标题)';
+    const host = document.createElement('span');
+    host.className = 'bm-host';
+    host.textContent = hostOf(b.url);
+    row.append(ico, title, host);
+    row.onclick = () => { location.href = b.url; };
+    box.appendChild(row);
+  }
+}
+
 /* ==================== 时钟 ==================== */
 function tickClock() {
   const now = new Date();
@@ -383,8 +509,10 @@ async function applyNewtabPrefs() {
   // 显式设置 display，保证开关从关→开能恢复（之前只写 none，关闭后无法再显示）
   const clock = document.getElementById('clock');
   const shortcuts = document.getElementById('shortcuts');
+  const bmCard = document.getElementById('bookmarks-card');
   if (clock) clock.style.display = s.showClock === false ? 'none' : '';
   if (shortcuts) shortcuts.style.display = s.showShortcuts === false ? 'none' : '';
+  if (bmCard) bmCard.style.display = s.showBookmarks === false ? 'none' : '';
 }
 applyTheme();
 applyNewtabPrefs();
@@ -394,9 +522,15 @@ try {
 } catch {}
 renderEngine();
 renderShortcuts();
+renderBookmarks();
 tickClock();
 setInterval(tickClock, 1000 * 15);
 input.focus();
+// 卡片右上角「管理/全部」入口
+document.getElementById('more-sites').onclick = () => { location.href = 'settings.html'; };
+document.getElementById('more-bm').onclick = async () => {
+  try { await invoke('ui_action', { what: 'bookmarks' }); } catch {}
+};
 </script>
 </body>
 </html>

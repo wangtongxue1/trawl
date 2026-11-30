@@ -363,7 +363,6 @@ body:not([data-bg])::after {
 #slogan { font-size: 12px; letter-spacing: .3px; }
 
 /* 时钟：实色 + 等宽数字。v2 的渐变透明字在浅色下发虚，已撤销。 */
-#clock { margin-bottom: 24px; }
 #clock-time {
   font-size: 52px;
   font-weight: 300;
@@ -416,8 +415,7 @@ body:not([data-bg])::after {
 #engine-pill:hover { border-color: var(--accent); color: var(--accent); }
 
 /* 快捷卡：只做轻微上浮，去掉 3D 旋转与光泽扫过 */
-#shortcuts { margin-top: 34px; }
-.section-title {
+.dash-card h3 {
   font-size: 10.5px; letter-spacing: 1.3px;
   text-transform: uppercase; font-weight: 600; color: var(--text-3);
 }
@@ -566,7 +564,7 @@ body:not([data-bg])::after {
   backdrop-filter: blur(20px);
   border-color: var(--border-strong);
 }
-:root[data-skin="arc"] #clock-time { font-size: 60px; font-weight: 260; }
+:root[data-skin="arc"] #clock-time { font-size: 40px; font-weight: 260; }
 :root[data-skin="arc"] .shortcut { border-radius: 18px; }
 :root[data-skin="arc"] #address-wrap::before { display: none; }
 
@@ -629,11 +627,12 @@ body:not([data-bg])::after {
 :root[data-skin="grid"] #address-wrap::before { display: none; }
 :root[data-skin="grid"] #address-wrap:focus-within { box-shadow: 0 0 0 3px var(--fx-focus); }
 :root[data-skin="grid"] #search-card::after { display: none; }
-:root[data-skin="grid"] #search-card:focus-within { box-shadow: var(--shadow-md), 0 0 0 3px var(--fx-focus); }
+/* 终端网格追求「安静」：首页搜索框聚焦只保留原有边框与阴影，不再套一圈荧光外框（观感像多余的外边框） */
+:root[data-skin="grid"] #search-card:focus-within { box-shadow: var(--shadow-md); }
 :root[data-skin="grid"] #search-card {
   border-color: var(--border-strong);
 }
-:root[data-skin="grid"] .section-title,
+:root[data-skin="grid"] .dash-card h3,
 :root[data-skin="grid"] .card-title,
 :root[data-skin="grid"] .nav-group-title {
   font-family: var(--font-mono); letter-spacing: 1.6px; color: var(--accent);
@@ -745,7 +744,7 @@ body:not([data-bg])::after {
   color: var(--text);
   font-weight: 600;
 }
-:root[data-skin="linear"] .section-title,
+:root[data-skin="linear"] .dash-card h3,
 :root[data-skin="linear"] .card-title { letter-spacing: 1px; font-size: 10px; }
 
 /* --- I. Carbon 锐利：高对比边框、零阴影、硬朗直接 --- */
@@ -826,7 +825,7 @@ body:not([data-bg])::after {
 :root[data-skin="vscode"] #search-card { border: 1px solid var(--border-strong); }
 :root[data-skin="vscode"] #address-wrap:focus-within,
 :root[data-skin="vscode"] #search-card:focus-within { box-shadow: 0 0 0 2px var(--fx-focus); }
-:root[data-skin="vscode"] .section-title,
+:root[data-skin="vscode"] .dash-card h3,
 :root[data-skin="vscode"] .card-title,
 :root[data-skin="vscode"] .nav-group-title { font-family: var(--font-mono); font-size: 11px; letter-spacing: .5px; }
 
@@ -898,7 +897,7 @@ body:not([data-bg])::after {
 :root[data-skin="nord"] #search-card::after { display: none; }
 :root[data-skin="nord"] #address-wrap:focus-within,
 :root[data-skin="nord"] #search-card:focus-within { box-shadow: 0 0 0 3px var(--fx-focus); }
-:root[data-skin="nord"] .section-title,
+:root[data-skin="nord"] .dash-card h3,
 :root[data-skin="nord"] .card-title { letter-spacing: .6px; }
 
 /* --- M. Dracula 紫调：紫粉配色、柔和圆角、熟悉的开发者气质 --- */
@@ -937,9 +936,9 @@ body:not([data-bg])::after {
 :root[data-skin="dracula"] #search-card::after { display: none; }
 :root[data-skin="dracula"] #address-wrap:focus-within,
 :root[data-skin="dracula"] #search-card:focus-within { box-shadow: 0 0 0 3px var(--fx-focus); }
-:root[data-theme="light"][data-skin="dracula"] .section-title,
+:root[data-theme="light"][data-skin="dracula"] .dash-card h3,
 :root[data-theme="light"][data-skin="dracula"] .card-title { color: #7c3aed; letter-spacing: .5px; }
-:root[data-theme="dark"][data-skin="dracula"] .section-title,
+:root[data-theme="dark"][data-skin="dracula"] .dash-card h3,
 :root[data-theme="dark"][data-skin="dracula"] .card-title { color: #bd93f9; letter-spacing: .5px; }
 
 /* ---------- 7. mobile.html ---------- */

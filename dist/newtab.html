@@ -48,29 +48,21 @@ body {
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   background: var(--bg); color: var(--text);
   min-height: 100vh;
-  /* 仪表盘：内容居中成列，顶部呼吸、底部留白 */
+  /* 居中经典：所有内容水平居中成一条中轴 */
   display: flex; flex-direction: column; align-items: center;
-  padding: 8vh 20px 64px;
+  padding: 12vh 20px 72px;
 }
-#dash { width: min(920px, 94vw); display: flex; flex-direction: column; gap: 22px; }
-/* 顶部：品牌 + 时钟并排 */
-#dash-head {
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 0 4px;
+#dash {
+  width: min(620px, 92vw);
+  display: flex; flex-direction: column; align-items: center; gap: 24px;
 }
+/* 顶部品牌：居中 */
 #top { display: flex; align-items: center; gap: 10px; }
 #top img { width: 34px; height: 34px; }
 #top .name { font-size: 15px; font-weight: 700; letter-spacing: .5px; }
 #top .name b { color: var(--accent); }
 #slogan { font-size: 11px; color: var(--text-dim); margin-top: 3px; }
-#clock { text-align: right; }
-#clock-time {
-  font-size: 32px; font-weight: 200; letter-spacing: 1px;
-  color: var(--text); line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-#clock-date { font-size: 11px; color: var(--text-dim); margin-top: 4px; }
-/* 搜索卡片（仪表盘主卡） */
+/* 搜索卡片（居中主卡） */
 #search-card {
   width: 100%;
   background: var(--card); border: 1px solid var(--border);
@@ -86,21 +78,14 @@ body {
 }
 #incognito-badge[hidden] { display: none; }
 
-/* 时钟（设置页里承诺的「时钟+搜索」，之前根本没实现） */
-#clock { text-align: center; margin-bottom: 22px; }
+/* 时钟：居中大字号 */
+#clock { text-align: center; }
 #clock-time {
-  font-size: 46px; font-weight: 200; letter-spacing: 2px;
+  font-size: 44px; font-weight: 200; letter-spacing: 2px;
   color: var(--text); line-height: 1.1;
   font-variant-numeric: tabular-nums;
 }
 #clock-date { font-size: 12px; color: var(--text-dim); margin-top: 6px; letter-spacing: .5px; }
-
-#search-card {
-  width: min(560px, 84vw);
-  background: var(--card); border: 1px solid var(--border);
-  border-radius: 12px; padding: 10px 12px;
-  box-shadow: var(--shadow-md);
-}
 #search-row { display: flex; align-items: center; gap: 0; }
 #engine-wrap {
   position: relative;
@@ -163,15 +148,12 @@ body {
 #engine-pill:hover { border-color: var(--accent); color: var(--accent); }
 #hint { margin-left: auto; }
 
-/* 仪表盘双栏：常用站点 + 书签 */
-#dash-grid {
-  display: grid; grid-template-columns: 1fr 1fr; gap: 18px;
-}
+/* 卡片区：居中方案下每张卡占满中轴宽度 */
 .dash-card {
+  width: 100%;
   background: var(--card); border: 1px solid var(--border);
   border-radius: var(--r-lg, 14px); padding: 16px 18px 18px;
   box-shadow: var(--shadow-sm);
-  min-height: 200px;
 }
 .dash-card h3 {
   font-size: 12px; font-weight: 600; color: var(--text-dim);
@@ -182,9 +164,9 @@ body {
   font-size: 11px; font-weight: 400; color: var(--accent); cursor: pointer;
 }
 .dash-card h3 .more:hover { text-decoration: underline; }
-#shortcut-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+#shortcut-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .shortcut {
-  padding: 14px 6px 12px; border-radius: var(--r-md, 10px);
+  width: 72px; padding: 14px 6px 12px; border-radius: var(--r-md, 10px);
   background: var(--bg); border: 1px solid transparent;
   text-align: center; cursor: pointer; font-size: 11px; color: var(--text-dim);
   transition: border-color .16s, background .16s;
@@ -228,9 +210,7 @@ body {
 #foot b { color: var(--accent); }
 
 @media (max-width: 680px) {
-  #dash-grid { grid-template-columns: 1fr; }
-  #dash-head { flex-direction: column; align-items: flex-start; gap: 10px; }
-  #clock { text-align: left; }
+  .shortcut { width: 60px; }
 }
 </style>
 <link rel="stylesheet" href="theme.css">
@@ -239,18 +219,18 @@ body {
 <body>
   <div id="incognito-badge" hidden>无痕窗口</div>
   <div id="dash">
-    <!-- 顶部：品牌 + 时钟 -->
-    <div id="dash-head">
-      <div id="top">
-        <img src="logo/trawl-icon.svg" alt="Trawl">
-        <div>
-          <div class="name"><b>Trawl</b> 元搜浏览器</div>
-          <div id="slogan">把浏览器做薄，把搜索做快</div>
-        </div>
-      </div>
-      <div id="clock">
-        <div id="clock-time">--:--</div>
-        <div id="clock-date"></div>
+    <!-- 时钟居中 -->
+    <div id="clock">
+      <div id="clock-time">--:--</div>
+      <div id="clock-date"></div>
+    </div>
+
+    <!-- 品牌居中 -->
+    <div id="top">
+      <img src="logo/trawl-icon.svg" alt="Trawl">
+      <div>
+        <div class="name"><b>Trawl</b> 元搜浏览器</div>
+        <div id="slogan">把浏览器做薄，把搜索做快</div>
       </div>
     </div>
 
@@ -267,17 +247,12 @@ body {
       </div>
     </div>
 
-    <!-- 仪表盘双栏 -->
-    <div id="dash-grid">
-      <div class="dash-card" id="shortcuts">
-        <h3>常用站点 <span class="more" id="more-sites">管理 ›</span></h3>
-        <div id="shortcut-grid"></div>
-      </div>
-      <div class="dash-card" id="bookmarks-card">
-        <h3>我的书签 <span class="more" id="more-bm">全部 ›</span></h3>
-        <div id="bm-list"></div>
-      </div>
+    <!-- 常用站点：图标横排，居中 -->
+    <div class="dash-card" id="shortcuts">
+      <h3>常用站点 <span class="more" id="more-sites">管理 ›</span></h3>
+      <div id="shortcut-grid"></div>
     </div>
+
   </div>
 
   <div id="foot"><b>Trawl</b> 元搜浏览器 · Less browser. More search.</div>
@@ -497,6 +472,8 @@ function applyTheme() {
     document.documentElement.dataset.theme = localStorage.getItem('trawl-theme') || 'light';
     document.documentElement.dataset.accent = localStorage.getItem('trawl-accent') || 'green';
   } catch {}
+  // 强调色由皮肤统一决定：applyTheme 改完 data-accent 后让皮肤引擎重新接管，避免冲掉皮肤色
+  try { if (window.TrawlSkin) TrawlSkin.apply(TrawlSkin.get()); } catch {}
 }
 async function applyNewtabPrefs() {
   // localStorage 与 chrome 共享，但刚改完设置时可能还没回写，这里以 Rust 侧为准
@@ -509,10 +486,8 @@ async function applyNewtabPrefs() {
   // 显式设置 display，保证开关从关→开能恢复（之前只写 none，关闭后无法再显示）
   const clock = document.getElementById('clock');
   const shortcuts = document.getElementById('shortcuts');
-  const bmCard = document.getElementById('bookmarks-card');
   if (clock) clock.style.display = s.showClock === false ? 'none' : '';
   if (shortcuts) shortcuts.style.display = s.showShortcuts === false ? 'none' : '';
-  if (bmCard) bmCard.style.display = s.showBookmarks === false ? 'none' : '';
 }
 applyTheme();
 applyNewtabPrefs();
@@ -522,15 +497,11 @@ try {
 } catch {}
 renderEngine();
 renderShortcuts();
-renderBookmarks();
 tickClock();
 setInterval(tickClock, 1000 * 15);
 input.focus();
-// 卡片右上角「管理/全部」入口
+// 卡片右上角「管理」入口
 document.getElementById('more-sites').onclick = () => { location.href = 'settings.html'; };
-document.getElementById('more-bm').onclick = async () => {
-  try { await invoke('ui_action', { what: 'bookmarks' }); } catch {}
-};
 </script>
 </body>
 </html>

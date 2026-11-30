@@ -339,6 +339,7 @@ body:not([data-bg])::before {
   z-index: -2;
 }
 body[data-bg="gradient"]::after,
+body[data-bg="plain"]::after,
 body:not([data-bg])::after {
   content: '';
   position: fixed; inset: 0;
@@ -638,6 +639,7 @@ body:not([data-bg])::after {
   font-family: var(--font-mono); letter-spacing: 1.6px; color: var(--accent);
 }
 :root[data-skin="grid"] body[data-bg="gradient"]::after,
+:root[data-skin="grid"] body[data-bg="plain"]::after,
 :root[data-skin="grid"] body:not([data-bg])::after {
   -webkit-mask-image: none; mask-image: none;
 }
@@ -940,6 +942,26 @@ body:not([data-bg])::after {
 :root[data-theme="light"][data-skin="dracula"] .card-title { color: #7c3aed; letter-spacing: .5px; }
 :root[data-theme="dark"][data-skin="dracula"] .dash-card h3,
 :root[data-theme="dark"][data-skin="dracula"] .card-title { color: #bd93f9; letter-spacing: .5px; }
+
+/* ============================================================
+ * 各皮肤浅色背景：换肤一眼可见的关键。
+ * 之前大部分皮肤浅色 --bg 都是 #ffffff，导致首页背景换肤看不出变化。
+ * 这里给每套皮肤一个有辨识度的淡底色；卡片本身仍用 --card 保持对比。
+ * 深色模式不受影响（已有各自的 dark --bg）。
+ * ============================================================ */
+:root[data-theme="light"][data-skin="grid"]    { --bg: #eaf5ee; --card: #ffffff; }
+:root[data-theme="light"][data-skin="carbon"]  { --bg: #edeff2; --card: #ffffff; }
+:root[data-theme="light"][data-skin="dracula"] { --bg: #f2ecfa; --card: #ffffff; }
+:root[data-theme="light"][data-skin="nord"]    { --bg: #e9eff5; --card: #ffffff; }
+:root[data-theme="light"][data-skin="arc"]     { --bg: #f3edfb; --card: #ffffff; }
+:root[data-theme="light"][data-skin="notion"]  { --bg: #f6f3ec; --card: #ffffff; }
+:root[data-theme="light"][data-skin="linear"]  { --bg: #edf0fb; --card: #ffffff; }
+:root[data-theme="light"][data-skin="vscode"]  { --bg: #edf1f6; --card: #ffffff; }
+:root[data-theme="light"][data-skin="github"]  { --bg: #f2f4f7; --card: #ffffff; }
+:root[data-theme="light"][data-skin="aurora"]  { --bg: #eaf6f3; --card: #ffffff; }
+:root[data-theme="light"][data-skin="fluent"]  { --bg: #f1f3f6; --card: #ffffff; }
+:root[data-theme="light"][data-skin="safari"]  { --bg: #edf3fa; --card: #ffffff; }
+:root[data-theme="light"][data-skin="ink"]     { --bg: #ffffff; --card: #ffffff; }
 
 /* ---------- 7. mobile.html ---------- */
 html.dark {

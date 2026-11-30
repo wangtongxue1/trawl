@@ -669,6 +669,12 @@
           "markdownDescription": "Enables the pw_list command without any pre-configured scope."
         },
         {
+          "description": "Enables the pw_match command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-match",
+          "markdownDescription": "Enables the pw_match command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pw_reveal command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pw-reveal",
@@ -1381,6 +1387,12 @@
           "type": "string",
           "const": "deny-pw-list",
           "markdownDescription": "Denies the pw_list command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pw_match command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-match",
+          "markdownDescription": "Denies the pw_match command without any pre-configured scope."
         },
         {
           "description": "Denies the pw_reveal command without any pre-configured scope.",

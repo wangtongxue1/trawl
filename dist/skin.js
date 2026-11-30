@@ -37,6 +37,13 @@
     dracula: ['#bd93f9', '#caa9fa']
   };
 
+  // 皮肤对应的 accent 名：写回 trawl-accent 让 applyTheme() 也读到皮肤色（双保险）
+  var SKIN_ACCENT_NAME = {
+    aurora: 'teal', fluent: 'blue', arc: 'purple', ink: 'green', grid: 'green',
+    safari: 'blue', notion: 'lime', linear: 'indigo', carbon: 'blue',
+    vscode: 'blue', github: 'blue', nord: 'teal', dracula: 'purple'
+  };
+
   function valid(s) { return LIST.indexOf(s) >= 0 ? s : 'grid'; }
 
   function read() {
@@ -52,8 +59,10 @@
     try { dark = document.documentElement.dataset.theme === 'dark'; } catch (e) {}
     try {
       document.documentElement.style.setProperty('--accent', pair[dark ? 1 : 0]);
-      // deep 色用同色系略深，避免二次映射出错
       document.documentElement.style.setProperty('--accent-deep', pair[dark ? 1 : 0]);
+      // 同步 data-accent 属性，让依赖 [data-accent] 选择器的旧规则也一致
+      var an = SKIN_ACCENT_NAME[s] || 'green';
+      if (document.documentElement.dataset.accent !== an) document.documentElement.dataset.accent = an;
     } catch (e) {}
   }
 
@@ -76,7 +85,12 @@
   /** 设置皮肤：写 localStorage + 立即应用（其他窗口由 storage 事件同步） */
   function set(s) {
     s = valid(s);
-    try { localStorage.setItem(KEY, s); } catch (e) {}
+    try {
+      localStorage.setItem(KEY, s);
+      // 强调色跟随皮肤持久化：避免 applyTheme() 从旧的 trawl-accent 读回割裂的颜色
+      var an = SKIN_ACCENT_NAME[s] || 'green';
+      localStorage.setItem('trawl-accent', an);
+    } catch (e) {}
     return apply(s);
   }
 

@@ -1019,10 +1019,6 @@ function actions() {
     a.push(['收藏当前页', 'Ctrl+D', () => invoke('toggle_bookmark', { url: active.url, title: active.title })]);
     a.push(['关闭当前标签页', '', () => invoke('close_tab_cmd', { id: active.id })]);
   }
-  if (s.split) {
-    a.push(['切换分屏方向', '', () => invoke('toggle_split_orientation')]);
-    a.push(['退出分屏', 'Esc', () => invoke('exit_split')]);
-  }
   for (const ws of s.workspaces || []) {
     if (ws.id === s.activeWorkspace) continue;
     a.push(['切换工作区：' + ws.name, '', () => invoke('switch_workspace_cmd', { id: ws.id })]);

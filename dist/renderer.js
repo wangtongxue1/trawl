@@ -163,12 +163,10 @@ function fillFavicon(box, host, letterEl, brandBg) {
 function isInternal(tab) {
   if (!tab) return false;
   return tab.url.startsWith('trawl://') ||
-    tab.url.includes('/newtab.html') || tab.url.includes('/settings.html') ||
-    tab.url.includes('/extensions.html');
+    tab.url.includes('/newtab.html') || tab.url.includes('/settings.html');
 }
 function internalName(tab) {
   if (!tab) return '';
-  if (tab.url.includes('extensions')) return '扩展程序';
   if (tab.url.includes('settings')) return '设置';
   return '新标签页';
 }
@@ -248,7 +246,6 @@ function buildTabEl(tab, pinned) {
   }
 
   el.addEventListener('click', (e) => {
-    if (e.altKey) { invoke('open_glance', { id: tab.id }); return; }
     // 多选修饰键：macOS 用 ⌘+点击，Windows 用 Ctrl+点击
     if (IS_MAC ? e.metaKey : e.ctrlKey) {
       selectedTabs.has(tab.id) ? selectedTabs.delete(tab.id) : selectedTabs.add(tab.id);
@@ -621,7 +618,6 @@ function render() {
     $('#incognito-badge')?.classList.toggle('on', incognito);
   } catch (_) {}
   // 工具栏按钮显隐：可在「设置-外观」开关，也可以右键按钮直接隐藏
-  $('#btn-extensions').classList.toggle('hidden', state.settings?.showExtBtn === false);
   $('#btn-history').classList.toggle('hidden', state.settings?.showHistoryBtn === false);
   try {
     localStorage.setItem('trawl-settings', JSON.stringify(state.settings));
@@ -811,7 +807,6 @@ function showTabContextMenu(e, tab) {
   }
   const items = [
     { label: tab.pinned ? '取消固定' : '固定标签', run: () => invoke('toggle_pin', { id: tab.id }) },
-    { label: 'Glance 预览', key: 'Alt+点击', run: () => invoke('open_glance', { id: tab.id }) },
     { label: tab.folderId ? '移出文件夹' : '收入新文件夹', run: async () => {
       if (tab.folderId) {
         invoke('move_tab_to_folder', { id: tab.id, folderId: null });
@@ -825,15 +820,6 @@ function showTabContextMenu(e, tab) {
       }
     } },
   ];
-  const active = activeTab();
-  if (active && active.id !== tab.id) {
-    const inSplit = state.split && state.split.includes(active.id) && state.split.includes(tab.id);
-    items.push({ label: inSplit ? '退出分屏' : '与当前标签分屏', run: () => invoke('toggle_split', { id: tab.id }) });
-  }
-  if (state.split) {
-    items.push({ label: '切换分屏方向', run: () => invoke('toggle_split_orientation') });
-    items.push({ label: '退出分屏', key: 'Esc', run: () => invoke('exit_split') });
-  }
   items.push({ sep: true });
   items.push({ label: '关闭标签页', key: 'Ctrl+W', run: () => invoke('close_tab_cmd', { id: tab.id }) });
   openCtxMenu(e, items, 200);
@@ -888,7 +874,6 @@ const openHistory = () => invoke('ui_action', { what: 'history' });
 const openBookmarks = () => invoke('ui_action', { what: 'bookmarks' });
 const openDownloads = () => invoke('ui_action', { what: 'downloads' });
 const openPalette = () => invoke('ui_action', { what: 'palette' });
-const openExtensions = () => invoke('open_internal', { page: 'extensions' });
 
 /* ==================== 网页翻译 ====================
  * 页内沉浸式翻译：注入 IMMERSIVE_JS 到当前页面，双语对照展示，
@@ -1095,7 +1080,6 @@ $('#btn-home').onclick = () => {
 };
 $('#btn-star').onclick = toggleStar;
 $('#btn-translate').onclick = openTranslateMenu;
-$('#btn-extensions').onclick = openExtensions;
 $('#btn-history').onclick = openHistory;
 $('#btn-dl').onclick = openDownloads;
 $('#btn-more').onclick = openMoreMenu;
@@ -1120,7 +1104,6 @@ function toolbarBtnMenu(e, key, name) {
     { label: '工具栏设置…', run: () => invoke('open_internal', { page: 'settings' }) },
   ], 186);
 }
-$('#btn-extensions').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showExtBtn', '扩展程序'));
 $('#btn-history').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showHistoryBtn', '历史记录'));
 $('#btn-dl').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showDlBtn', '下载'));
 
@@ -1322,7 +1305,6 @@ listen('shortcut', (ev) => {
   else if (what === 'zoom_in') invoke('zoom_page', { delta: 0.1 });
   else if (what === 'zoom_out') invoke('zoom_page', { delta: -0.1 });
   else if (what === 'zoom_reset') invoke('zoom_page', { delta: 0 });
-  else if (what === 'extensions') openExtensions();
   else if (what === 'translate') openTranslateMenu();
   else if (what === 'reopen_tab') reopenClosedTab();
 });
@@ -1371,8 +1353,6 @@ document.addEventListener('keydown', (e) => {
       render();
       chromeToast('已取消多选');
     }
-    if (state.glanceOpen) { invoke('close_glance'); return; }
-    if (state.split) { invoke('exit_split'); return; }
   }
   // 热键注册失败（被别的程序占用）时的兜底；正常情况 Rust 侧已注册全局热键，
   // 事件不会冒泡到这里，因此不会重复执行。
@@ -1404,7 +1384,6 @@ document.addEventListener('keydown', (e) => {
       if (e.key === '=' || e.key === '+') { invoke('zoom_page', { delta: 0.1 }); e.preventDefault(); }
       if (e.key === '-') { invoke('zoom_page', { delta: -0.1 }); e.preventDefault(); }
       if (e.key === '0') { invoke('zoom_page', { delta: 0 }); e.preventDefault(); }
-      if (e.key === 'Enter' && state.glanceOpen) { invoke('promote_glance'); e.preventDefault(); }
       if (/^[1-9]$/.test(e.key)) {
         const ws = state.workspaces[parseInt(e.key, 10) - 1];
         if (ws) invoke('switch_workspace_cmd', { id: ws.id });

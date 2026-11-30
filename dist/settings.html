@@ -98,6 +98,7 @@ svg { display: none; }
 .nav-item.active .ic { stroke-width: 2; }
 .nav-item .ext-mark { margin-left: auto; color: var(--text-3); font-size: 11px; }
 .nav-item.hidden-by-search { display: none; }
+.section.removed-sec { display: none !important; }
 .nav-group-title.hidden-by-search { display: none; }
 .sidebar-foot { margin-top: 10px; padding: 8px 11px 0; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--border); }
 .search-empty {
@@ -502,38 +503,21 @@ kbd {
 <div class="app">
   <aside class="sidebar">
     <nav class="nav" id="nav">
-      <div class="nav-group-title">个人资料</div>
-      <div class="nav-item" data-sec="autofill" data-kw="密码 自动填充 密码管理 csv 登录"><svg class="ic"><use href="#i-autofill"/></svg>本机密码管理</div>
-      <div class="nav-group-title">隐私、搜索和服务</div>
+      <div class="nav-group-title">设置</div>
+      <div class="nav-item" data-sec="search" data-kw="搜索引擎 默认 元宝 百度 bing google 起始页 主页 时钟 常用网站"><svg class="ic"><use href="#i-search"/></svg>搜索与起始页</div>
+      <div class="nav-item active" data-sec="appearance" data-kw="外观 主题 强调色 背景 深色 浅色 密度 书签栏 工具栏 字号 语言 无障碍"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
       <div class="nav-item" data-sec="privacy" data-kw="隐私 安全 无痕 删除浏览数据 cookie 缓存 历史"><svg class="ic"><use href="#i-shield"/></svg>隐私与安全</div>
-      <div class="nav-item" data-sec="search" data-kw="搜索引擎 默认 元宝 百度 bing google"><svg class="ic"><use href="#i-search"/></svg>搜索引擎</div>
-      <div class="nav-item" data-sec="defaultbrowser" data-kw="默认浏览器 系统 链接"><svg class="ic"><use href="#i-browser"/></svg>默认浏览器</div>
-      <div class="nav-group-title">外观</div>
-      <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 强调色 背景 深色 浅色"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
-      <div class="nav-item" data-sec="appearance" data-kw="外观 密度 书签栏 工具栏按钮 字号"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
-      <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组"><svg class="ic"><use href="#i-tabs"/></svg>标签和标签组</div>
-      <div class="nav-group-title">起始页面</div>
-      <div class="nav-item" data-sec="startup" data-kw="启动 主页 新标签页 时钟 常用网站 恢复"><svg class="ic"><use href="#i-flag"/></svg>起始页面</div>
-      <div class="nav-group-title">下载、语言和无障碍</div>
+      <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组 快捷键 手势"><svg class="ic"><use href="#i-tabs"/></svg>标签与快捷键</div>
       <div class="nav-item" data-sec="downloads" data-kw="下载 文件 记录 保存位置"><svg class="ic"><use href="#i-download"/></svg>下载内容</div>
-      <div class="nav-item" data-sec="language" data-kw="语言 翻译 中文 english"><svg class="ic"><use href="#i-lang"/></svg>语言</div>
-      <div class="nav-item" data-sec="accessibility" data-kw="无障碍 字号 动效 对比度"><svg class="ic"><use href="#i-access"/></svg>无障碍</div>
-      <div class="nav-item" data-sec="shortcuts" data-kw="快捷键 手势 键盘 ctrl"><svg class="ic"><use href="#i-keyboard"/></svg>快捷键与手势</div>
-      <div class="nav-group-title">系统和性能</div>
-      <div class="nav-item" data-sec="performance" data-kw="性能 内存 缓存 渲染"><svg class="ic"><use href="#i-perf"/></svg>性能</div>
-      <div class="nav-item" data-sec="system" data-kw="系统 开机启动 关闭 托盘 任务栏 退出 最小化"><svg class="ic"><use href="#i-system"/></svg>系统</div>
-      <div class="nav-item" data-sec="reset" data-kw="重置 恢复默认 出厂"><svg class="ic"><use href="#i-reset"/></svg>重置设置</div>
-      <div class="nav-sep"></div>
-      <div class="nav-item" data-sec="extensions" data-kw="扩展 插件"><svg class="ic"><use href="#i-ext"/></svg>扩展程序<span class="ext-mark">↗</span></div>
-      <div class="nav-item" data-sec="about" data-kw="关于 版本 更新 检查升级"><svg class="ic"><use href="#i-info"/></svg>关于 Trawl</div>
+      <div class="nav-item" data-sec="about" data-kw="关于 版本 更新 检查升级 系统 开机启动"><svg class="ic"><use href="#i-info"/></svg>关于 Trawl</div>
       <div class="search-empty" id="nav-empty">没有匹配的设置项</div>
     </nav>
-    <div class="sidebar-foot">Trawl Browser · v0.7.30</div>
+    <div class="sidebar-foot">Trawl Browser</div>
   </aside>
 
   <main class="main">
     <!-- 本机密码管理 -->
-    <section class="section" id="sec-autofill">
+    <section class="section removed-sec" id="sec-autofill" style="display:none">
       <div class="head"><h1>本机密码管理</h1><p>控制地址栏补全与登录信息保存。所有数据都只存在这台电脑上。</p></div>
       <div class="card">
         <div class="row first">
@@ -631,7 +615,7 @@ kbd {
     </section>
 
     <!-- 个性化 -->
-    <section class="section" id="sec-personalize">
+    <section class="section removed-sec" id="sec-personalize" style="display:none">
       <div class="head"><h1>个性化</h1><p>主题、强调色与新标签页的外观。</p></div>
       <div class="card">
         <div class="card-title">主题</div>
@@ -684,7 +668,7 @@ kbd {
     </section>
 
     <!-- 性能 -->
-    <section class="section" id="sec-performance">
+    <section class="section removed-sec" id="sec-performance" style="display:none">
       <div class="head"><h1>性能</h1><p>标签页的创建方式与内存占用。</p></div>
       <div class="card">
         <div class="row first">
@@ -726,10 +710,6 @@ kbd {
         <div class="row">
           <div class="info"><div class="t">显示「标签列表」按钮</div><div class="d">标签栏右侧的四宫格按钮，点击打开标签管理面板。</div></div>
           <label class="switch"><input type="checkbox" id="set-tablist"><span class="slider"></span></label>
-        </div>
-        <div class="row">
-          <div class="info"><div class="t">显示「扩展程序」按钮</div><div class="d">工具栏右侧的拼图按钮。也可以直接右键工具栏按钮把它隐藏。</div></div>
-          <label class="switch"><input type="checkbox" id="set-btn-ext"><span class="slider"></span></label>
         </div>
         <div class="row">
           <div class="info"><div class="t">显示「历史记录」按钮</div><div class="d">工具栏右侧的时钟按钮，点开历史面板。</div></div>
@@ -777,7 +757,7 @@ kbd {
     </section>
 
     <!-- 快捷键与手势 -->
-    <section class="section" id="sec-shortcuts">
+    <section class="section removed-sec" id="sec-shortcuts" style="display:none">
       <div class="head"><h1>快捷键与手势</h1><p>窗口获得焦点时生效，不会抢占其它程序的按键。</p></div>
       <div class="card">
         <div class="card-title">标签页与导航</div>
@@ -811,7 +791,7 @@ kbd {
     </section>
 
     <!-- 默认浏览器 -->
-    <section class="section" id="sec-defaultbrowser">
+    <section class="section removed-sec" id="sec-defaultbrowser" style="display:none">
       <div class="head"><h1>默认浏览器</h1><p>让系统里的链接直接交给 Trawl 打开。</p></div>
       <div class="card">
         <div class="row first">
@@ -826,7 +806,7 @@ kbd {
     </section>
 
     <!-- 起始页面 -->
-    <section class="section" id="sec-startup">
+    <section class="section removed-sec" id="sec-startup" style="display:none">
       <div class="head"><h1>起始页面</h1><p>启动时打开什么，以及新标签页显示什么。</p></div>
       <div class="card">
         <div class="row first">
@@ -856,7 +836,7 @@ kbd {
     </section>
 
     <!-- 语言 -->
-    <section class="section" id="sec-language">
+    <section class="section removed-sec" id="sec-language" style="display:none">
       <div class="head"><h1>语言</h1><p>界面语言与网页的语言偏好。</p></div>
       <div class="card">
         <div class="row first">
@@ -898,7 +878,7 @@ kbd {
     </section>
 
     <!-- 无障碍 -->
-    <section class="section" id="sec-accessibility">
+    <section class="section removed-sec" id="sec-accessibility" style="display:none">
       <div class="head"><h1>无障碍</h1><p>让界面更适合自己看。</p></div>
       <div class="card">
         <div class="row first">
@@ -922,7 +902,7 @@ kbd {
     </section>
 
     <!-- 系统 -->
-    <section class="section" id="sec-system">
+    <section class="section removed-sec" id="sec-system" style="display:none">
       <div class="head"><h1>系统</h1><p>开机启动、关闭行为与本机数据位置。</p></div>
       <div class="card">
         <div class="row first">
@@ -948,7 +928,7 @@ kbd {
     </section>
 
     <!-- 重置设置 -->
-    <section class="section" id="sec-reset">
+    <section class="section removed-sec" id="sec-reset" style="display:none">
       <div class="head"><h1>重置设置</h1><p>把全部选项恢复到出厂状态，不会删除书签、历史与标签页。</p></div>
       <div class="card">
         <div class="row first">
@@ -960,7 +940,7 @@ kbd {
     </section>
 
     <!-- 扩展程序 -->
-    <section class="section" id="sec-extensions">
+    <section class="section removed-sec" id="sec-extensions" style="display:none">
       <div class="head"><h1>扩展程序</h1><p>管理内置插件与本地扩展，或查看扩展占用的快捷键。</p></div>
       <div class="card">
         <div class="row first">
@@ -969,7 +949,6 @@ kbd {
         </div>
         <div class="row">
           <div class="info"><div class="t">打开扩展程序页</div><div class="d">在新标签页查看全部扩展、开发者模式与快捷键。</div></div>
-          <button class="btn-primary" id="btn-open-ext">打开</button>
         </div>
       </div>
       <div class="tip">地址栏右侧的拼图按钮也可以随时打开扩展程序页。</div>
@@ -982,8 +961,8 @@ kbd {
         <div class="about-line">
           <img class="about-logo" src="logo/trawl-icon.svg" alt="">
           <div>
-            <h2>Trawl 元搜浏览器 <span class="badge" id="about-ver">v0.7.30</span></h2>
-            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br>Trawl 取意「拖网」——一张网撒过所有搜索引擎，捞回全部结果再筛。</p>
+            <h2>Trawl 元搜浏览器 <span class="badge" id="about-ver">—</span></h2>
+            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br>Trawl 取意「拖网」——一次输入，直达结果。</p>
           </div>
         </div>
         <div class="row">
@@ -1126,7 +1105,7 @@ function paintChoice() {
   document.querySelectorAll('.theme-card').forEach(b => b.classList.toggle('active', b.dataset.theme === (S.theme || 'light')));
   document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === (S.accent || 'green')));
   // 皮肤高亮跟随皮肤引擎的当前值（localStorage 为真相源，跨窗口一致）
-  const curSkin = (window.TrawlSkin && TrawlSkin.get()) || 'grid';
+  const curSkin = (window.TrawlSkin && window.TrawlSkin.get()) || 'grid';
   document.querySelectorAll('#skin-grid .skin-card').forEach(b => b.classList.toggle('active', b.dataset.skin === curSkin));
   // 强调色由皮肤决定：显示皮肤中文名，并高亮最接近的色点
   const skinNames = { aurora:'静谧极光', fluent:'原生质感', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张', linear:'Linear 精密', carbon:'Carbon 锐利', vscode:'VS Code', github:'GitHub 极简', nord:'Nord 极地', dracula:'Dracula 紫调' };
@@ -1174,8 +1153,7 @@ async function load() {
   $('set-contrast').checked = !!S.highContrast;
   $('set-autostart').checked = !!S.autostart;
   $('set-homepage').value = S.homepage || 'trawl://newtab';
-  $('set-btn-ext').checked = S.showExtBtn !== false;
-  $('set-btn-history').checked = S.showHistoryBtn !== false;
+    $('set-btn-history').checked = S.showHistoryBtn !== false;
   $('set-btn-dl').checked = S.showDlBtn !== false;
   // 翻译默认目标语言以「网页翻译」插件的配置为准（不再走 localStorage）
   try {
@@ -1186,8 +1164,6 @@ async function load() {
   renderEngines();
   renderShortcuts();
   fillAiEngine();
-  checkExtensions();
-  renderPwList();
 }
 
 async function persist() {
@@ -1344,39 +1320,6 @@ async function renderDownloads() {
   }
 }
 
-/* ---------- 扩展计数 ---------- */
-async function checkExtensions() {
-  const box = document.getElementById('ext-count');
-  try {
-    const list = await window.__TAURI__.core.invoke('get_extensions');
-    const on = (list || []).filter(x => x.enabled).length;
-    box.textContent = on + ' / ' + (list || []).length + ' 个已启用';
-  } catch { box.textContent = '—'; }
-}
-
-/** 两步确认按钮：不用原生 confirm（会弹「tauri.localhost 显示」的系统框） */
-function armButton(btn, label, action) {
-  let armed = false, timer = null;
-  const reset = () => {
-    armed = false;
-    btn.classList.remove('armed');
-    btn.textContent = label;
-    clearTimeout(timer);
-  };
-  btn.onclick = async () => {
-    if (!armed) {
-      armed = true;
-      btn.classList.add('armed');
-      btn.textContent = '再点一次确认';
-      timer = setTimeout(reset, 4000);
-      return;
-    }
-    reset();
-    await action();
-  };
-  reset();
-}
-
 /* ---------- 事件绑定 ---------- */
 document.querySelectorAll('.theme-card').forEach(b => {
   b.onclick = () => {
@@ -1438,7 +1381,6 @@ on('set-homepage', (e) => {
   S.homepage = v;
   persist();
 });
-on('set-btn-ext', (e) => { S.showExtBtn = e.target.checked; persist(); });
 on('set-btn-history', (e) => { S.showHistoryBtn = e.target.checked; persist(); });
 on('set-btn-dl', (e) => { S.showDlBtn = e.target.checked; persist(); });
 on('set-translate-lang', async (e) => {
@@ -1483,7 +1425,6 @@ document.getElementById('btn-open-groups').onclick = () => {
   // 分组面板是 chrome 侧的浮层，这里用快捷键触发不了，直接切到标签列表面板
   inv('open_tablist');
 };
-document.getElementById('btn-open-ext').onclick = () => inv('open_internal', { page: 'extensions' });
 document.getElementById('btn-default-apps').onclick = () => inv('open_default_apps');
 
 // ---- 删除浏览数据弹窗（Edge 式） ----
@@ -1611,6 +1552,28 @@ const clearDlBoth = async () => {
   try { await window.__TAURI__.core.invoke('clear_downloads'); } catch {}
   renderDownloads();
 };
+// 二次确认按钮：第一次点进入待确认态，4 秒内再点才真正执行
+function armButton(btn, label, action) {
+  let armed = false, timer = null;
+  const reset = () => {
+    armed = false;
+    btn.classList.remove('armed');
+    btn.textContent = label;
+    clearTimeout(timer);
+  };
+  btn.onclick = async () => {
+    if (!armed) {
+      armed = true;
+      btn.classList.add('armed');
+      btn.textContent = '再点一次确认';
+      timer = setTimeout(reset, 4000);
+      return;
+    }
+    reset();
+    await action();
+  };
+  reset();
+}
 armButton(document.getElementById('btn-clear-dl'), '清空记录', clearDlBoth);
 armButton(document.getElementById('btn-clear-dl-top'), '清空记录', clearDlBoth);
 armButton(document.getElementById('btn-reset'), '重置设置', async () => {
@@ -1678,164 +1641,6 @@ document.getElementById('upd-later').onclick = () => {
   updActions.style.display = 'none';
   updStatus.textContent = '已跳过 v' + (lastUpdate ? lastUpdate.latest : '') + '，下次启动不再提醒。';
 };
-
-/* ---------- 本机密码管理 ---------- */
-async function renderPwList() {
-  const box = document.getElementById('pw-list');
-  if (!box) return;
-  let list = [], failed = false;
-  try { list = await window.__TAURI__.core.invoke('pw_list'); } catch { list = []; failed = true; }
-  if (!list || !list.length) {
-    box.innerHTML = failed
-      ? '<div class="empty-line">密码数据加载失败，请打开密码管理工具排查。</div>'
-      : '<div class="empty-line">还没有保存密码。可从浏览器导出的 CSV 导入，或在密码管理工具里添加。</div>';
-    return;
-  }
-  box.innerHTML = '';
-  for (const it of list) {
-    const row = document.createElement('div');
-    row.className = 'pw-row';
-    row.innerHTML =
-      '<div class="pw-main"><div class="pw-site"></div><div class="pw-user"></div></div>' +
-      '<span class="pw-pass">••••••••</span>' +
-      '<button class="pw-show">显示</button>' +
-      '<button class="pw-del" title="删除">✕</button>';
-    row.querySelector('.pw-site').textContent = it.site || '(未命名站点)';
-    row.querySelector('.pw-user').textContent = it.username || '';
-    const passEl = row.querySelector('.pw-pass');
-    const showBtn = row.querySelector('.pw-show');
-    let shown = false;
-    // 与独立密码工具一致：显示明文前必须通过本机身份验证
-    // （Windows Hello / macOS Touch ID·登录密码），避免绕过验证直接看密码
-    showBtn.onclick = async () => {
-      if (shown) {
-        shown = false;
-        passEl.textContent = '••••••••';
-        showBtn.textContent = '显示';
-        return;
-      }
-      showBtn.disabled = true;
-      showBtn.textContent = '验证中…';
-      let ok = false;
-      try {
-        const r = await window.__TAURI__.core.invoke('verify_user_consent');
-        ok = r === 'verified';
-        if (r === 'not_available') {
-          ok = await confirmBox(
-            '本机未启用身份验证，无法安全显示密码。\n建议到「设置 → 本机密码管理」配置本机验证。\n\n仍要显示吗？',
-            '需要确认', '仍要显示');
-          if (ok) await window.__TAURI__.core.invoke('pw_confirm_insecure').catch(() => {});
-        }
-      } catch { ok = false; }
-      showBtn.disabled = false;
-      if (!ok) {
-        showBtn.textContent = '验证未通过';
-        report('身份验证未通过，未显示密码');
-        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
-        return;
-      }
-      // 验证通过后按需取明文（后端校验验证时间戳，列表本身不含密码）
-      let plain;
-      try { plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id }); }
-      catch (err) {
-        showBtn.textContent = '读取失败';
-        report('pw_reveal 失败: ' + String(err));
-        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
-        return;
-      }
-      shown = true;
-      passEl.textContent = plain || '';
-      showBtn.textContent = '隐藏';
-    };
-    row.querySelector('.pw-del').onclick = async () => {
-      // 删除密码是破坏性操作：二次确认 + 成功/失败反馈（P1-7）
-      if (!(await confirmBox('确定删除这条密码？此操作不可撤销。', '删除密码', '删除'))) return;
-      try {
-        await window.__TAURI__.core.invoke('pw_del', { id: it.id });
-        toast('已删除密码');
-      } catch (e) {
-        report('pw_del error: ' + e);
-        toast('删除失败，请重试');
-      }
-      renderPwList();
-    };
-    box.appendChild(row);
-  }
-}
-
-const pwInv = async (cmd, args) => { try { return await window.__TAURI__.core.invoke(cmd, args); } catch (e) { report('pw ' + cmd + ' error: ' + e); return null; } };
-
-// 手动添加表单已移除（与密码管理工具页功能重复），pw_add 由 trawl://passwords 使用
-
-// 打开独立的密码管理工具（trawl://passwords）
-const openPwBtn = document.getElementById('btn-open-passwords');
-if (openPwBtn) {
-  openPwBtn.onclick = () => inv('open_internal', { page: 'passwords' });
-}
-const pwImportBtn = document.getElementById('btn-pw-import');
-if (pwImportBtn) {
-  pwImportBtn.onclick = () => {
-    const form = document.getElementById('pw-import-form');
-    form.style.display = form.style.display === 'none' ? '' : 'none';
-    if (form.style.display !== 'none') document.getElementById('pw-csv-path').focus();
-  };
-  document.getElementById('pw-import-ok').onclick = async () => {
-    const path = document.getElementById('pw-csv-path').value.trim();
-    if (!path) return;
-    const n = await pwInv('pw_import_csv', { path });
-    if (n !== null) {
-      document.getElementById('pw-import-form').style.display = 'none';
-      document.getElementById('pw-csv-path').value = '';
-      renderPwList();
-    }
-  };
-}
-
-function activate(sec) {
-  // hash 可被 URL 直接控制，不能拼进 CSS 选择器（含引号/反斜杠会语法错误甚至被注入）；
-  // 用 CSS.escape 转义属性值，找不到时再走遍历比对兜底。
-  let item = null;
-  try {
-    item = document.querySelector('.nav-item[data-sec="' + CSS.escape(String(sec)) + '"]');
-  } catch (_) { item = null; }
-  if (!item) {
-    item = [...document.querySelectorAll('.nav-item')].find(i => i.dataset.sec === sec) || null;
-  }
-  const sec2 = document.getElementById('sec-' + sec);
-  if (!item || !sec2) return false;
-  document.querySelectorAll('.nav-item').forEach(i => i.classList.remove('active'));
-  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
-  item.classList.add('active');
-  sec2.classList.add('active');
-  if (sec === 'downloads') renderDownloads();
-  if (sec === 'extensions') checkExtensions();
-  return true;
-}
-
-document.querySelectorAll('.nav-item').forEach(item => {
-  item.onclick = () => {
-    activate(item.dataset.sec);
-    if (location.hash.slice(1) !== item.dataset.sec) {
-      history.replaceState(null, '', '#' + item.dataset.sec);
-    }
-  };
-});
-
-// 支持 trawl://settings#downloads 之类的深链；?h= 由 Rust 侧 trawl://settings#xxx 转换而来
-function deepTarget() {
-  if (location.hash && location.hash.length > 1) return location.hash.slice(1);
-  try { return new URLSearchParams(location.search).get('h') || ''; } catch { return ''; }
-}
-const deep = deepTarget();
-if (deep) {
-  if (deep === 'privacy-clear') {
-    // 菜单「删除浏览数据」直达：切到隐私页并自动打开弹窗
-    if (activate('privacy')) setTimeout(cbdOpen, 120);
-  } else {
-    activate(deep);
-  }
-}
-window.addEventListener('hashchange', () => activate(deepTarget()));
 
 /* ---------- 设置搜索（Edge 式顶部搜索框） ---------- */
 const searchInput = document.getElementById('set-search');

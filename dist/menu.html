@@ -142,7 +142,6 @@ svg { display: none; }
   <symbol id="i-zoom-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 10v6M14 10v6"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.6 13.4a3.6 3.6 0 0 0 5.1 0l2.4-2.4a3.6 3.6 0 0 0-5.1-5.1L11.7 7.2"/><path d="M13.4 10.6a3.6 3.6 0 0 0-5.1 0L5.9 13a3.6 3.6 0 0 0 5.1 5.1l1.3-1.3"/></symbol>
-  <symbol id="i-split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.2-4.1 5.8-.8z"/></symbol>
   <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
   <symbol id="i-command" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9.2 9.8l2 2.2-2 2.2M13.2 14.4h3"/></symbol>
@@ -274,11 +273,10 @@ function sanitizeUrl(url, keepRef) {
 /** 翻译：页内沉浸式翻译由 Rust 侧 toggle_translate 注入脚本完成，不再跳百度 */
 
 async function build() {
-  let st = { tabs: [], split: null, settings: {} };
+  let st = { tabs: [], settings: {} };
   try { st = await invoke('initial_state'); } catch {}
   const active = (st.tabs || []).find(t => t.id === st.activeTab);
   const tabs = (st.tabs || []).filter(t => t.workspaceId === st.activeWorkspace);
-  const nextTab = active ? tabs[(tabs.findIndex(t => t.id === active.id) + 1) % Math.max(tabs.length, 1)] : null;
   const vertical = !!st.settings?.verticalTabs;
   const noActive = !active;
   const zoomPct = Math.round(((active && active.zoom) || 1) * 100);
@@ -309,16 +307,8 @@ async function build() {
     { label: '收藏夹', key: 'Ctrl+Shift+B', icon: 'i-bookmark', fn: () => runOverlay('ui_action', { what: 'bookmarks' }) },
     { label: '历史记录', key: 'Ctrl+H', icon: 'i-clock', fn: () => runOverlay('ui_action', { what: 'history' }) },
     { label: '下载', key: 'Ctrl+J', icon: 'i-download', fn: () => runOverlay('ui_action', { what: 'downloads' }) },
-    { label: '扩展程序', key: 'Ctrl+Shift+E', icon: 'i-ext', fn: () => runLocal('open_internal', { page: 'extensions' }) },
   ];
 
-  if (active && nextTab && nextTab.id !== active.id) {
-    const on = st.split && st.split.length === 2;
-    items.push(
-      { label: on ? '退出分屏' : '与下一个标签分屏', key: 'Esc', icon: 'i-split', on: !!on,
-        fn: () => (on ? runLocal('exit_split') : runLocal('toggle_split', { id: nextTab.id })) },
-    );
-  }
 
   items.push(
     { sep: true },

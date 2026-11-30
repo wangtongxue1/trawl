@@ -35,7 +35,6 @@ const BOOKMARK_FOLDERS_FILE: &str = "bookmark_folders.json";
 const HISTORY_FILE: &str = "history.json";
 const EXTENSIONS_FILE: &str = "extensions.json";
 const PASSWORDS_FILE: &str = "passwords.json";
-const PW_NEVER_FILE: &str = "pw-never-sites.json";
 const HISTORY_CAP: usize = 1000;
 const DOWNLOAD_CAP: usize = 60;
 const DEBUG_LOG_MAX: u64 = 512 * 1024;
@@ -1776,11 +1775,28 @@ const PAGE_BRIDGE: &str = r#"
     var root = form || document;
     var all = root.querySelectorAll('input');
     var pw = null, user = null;
+    var zhUser = '账号', zhName = '用户名';
+    var zhLogin = '登录';
     for (var i = 0; i < all.length; i++) {
-      var t = (all[i].type || 'text').toLowerCase();
-      if (t === 'password' && !pw) pw = all[i];
-      if (!user && (t === 'email' || /user|login|account|uname|username/.test(
-          ((all[i].name || '') + ' ' + (all[i].id || '') + ' ' + (all[i].getAttribute('autocomplete') || '')).toLowerCase()))) user = all[i];
+      var inp = all[i], t = (inp.type || 'text').toLowerCase();
+      if (t === 'password' && !pw) pw = inp;
+      // 账号框：name/id/autocomplete/placeholder 任一像账号即可（GIC 等只有 placeholder）
+      var hint = ((inp.name || '') + ' ' + (inp.id || '') + ' ' +
+                  (inp.getAttribute('autocomplete') || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+      if (!user && (t === 'email' || /user|login|account|uname|username/.test(hint) ||
+          hint.indexOf(zhUser) >= 0 || hint.indexOf(zhName) >= 0 || hint.indexOf(zhLogin) >= 0)) {
+        if (t !== 'password' && t !== 'hidden' && t !== 'submit' && t !== 'checkbox') user = inp;
+      }
+    }
+    // 兜底：还没认出账号框，取密码框之前最近的一个可见文本输入框
+    if (!user && pw) {
+      var idx = Array.prototype.indexOf.call(all, pw);
+      for (var k = idx - 1; k >= 0 && k >= idx - 6; k--) {
+        var ct = (all[k].type || 'text').toLowerCase();
+        if ((ct === 'text' || ct === 'email' || ct === 'tel') && all[k].offsetParent !== null) {
+          user = all[k]; break;
+        }
+      }
     }
     return { pw: pw, user: user };
   }
@@ -3638,16 +3654,6 @@ fn pw_host_of(site: &str) -> String {
     s.trim_start_matches("www.").to_lowercase()
 }
 
-
-/// 「永不保存」站点名单：用户在该站点点「永不」后不再提示
-fn load_pw_never() -> Vec<String> {
-    load_json_list::<String>(PW_NEVER_FILE).unwrap_or_default()
-}
-fn save_pw_never(list: &[String]) {
-    if let Ok(json) = serde_json::to_string(list) {
-        if let Err(e) = write_atomic(&data_root().join(PW_NEVER_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
-    }
-}
 
 
 

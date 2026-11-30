@@ -638,9 +638,9 @@ kbd {
           <button class="theme-card" data-theme="dark"><span class="preview dark"><i></i><i></i><i></i></span>深色</button>
           <button class="theme-card" data-theme="auto"><span class="preview auto"><i></i><i></i><i></i></span>跟随系统</button>
         </div>
-        <div class="card-title">强调色</div>
-        <div class="accent-row">
-          <button class="accent-dot active" data-accent="green" style="--c:#10b981" title="青绿"></button>
+        <div class="card-title">强调色 <span class="skin-tip">由下方「界面风格」统一决定</span></div>
+        <div class="accent-row" id="accent-locked" style="opacity:.7;pointer-events:none">
+          <button class="accent-dot" data-accent="green" style="--c:#10b981" title="青绿"></button>
           <button class="accent-dot" data-accent="blue" style="--c:#3b82f6" title="蓝"></button>
           <button class="accent-dot" data-accent="purple" style="--c:#8b5cf6" title="紫"></button>
           <button class="accent-dot" data-accent="orange" style="--c:#f59e0b" title="橙"></button>
@@ -649,6 +649,7 @@ kbd {
           <button class="accent-dot" data-accent="indigo" style="--c:#6366f1" title="靛蓝"></button>
           <button class="accent-dot" data-accent="lime" style="--c:#65a30d" title="青柠"></button>
         </div>
+        <div id="accent-from-skin" style="font-size:11px;color:var(--text-3);margin:-2px 0 10px">当前：<span id="accent-skin-name">终端网格</span></div>
       </div>
       <div class="card">
         <div class="card-title">界面风格 <span class="skin-tip">13 套 · 点击即时应用到所有窗口</span></div>
@@ -1125,6 +1126,13 @@ function paintChoice() {
   // 皮肤高亮跟随皮肤引擎的当前值（localStorage 为真相源，跨窗口一致）
   const curSkin = (window.TrawlSkin && TrawlSkin.get()) || 'grid';
   document.querySelectorAll('#skin-grid .skin-card').forEach(b => b.classList.toggle('active', b.dataset.skin === curSkin));
+  // 强调色由皮肤决定：显示皮肤中文名，并高亮最接近的色点
+  const skinNames = { aurora:'静谧极光', fluent:'原生质感', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张', linear:'Linear 精密', carbon:'Carbon 锐利', vscode:'VS Code', github:'GitHub 极简', nord:'Nord 极地', dracula:'Dracula 紫调' };
+  const nameEl = document.getElementById('accent-skin-name');
+  if (nameEl) nameEl.textContent = skinNames[curSkin] || curSkin;
+  const skinAccentMap = { aurora:'teal', fluent:'blue', arc:'purple', ink:'green', grid:'green', safari:'blue', notion:'lime', linear:'indigo', carbon:'blue', vscode:'blue', github:'gray', nord:'teal', dracula:'purple' };
+  const skinAccent = skinAccentMap[curSkin] || 'green';
+  document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === skinAccent));
   document.querySelectorAll('#bg-grid .bg-card').forEach(b => b.classList.toggle('active', b.dataset.v === (S.newtabBg || 'plain')));
   document.querySelectorAll('.seg').forEach(seg => {
     const key = seg.dataset.key;

@@ -474,7 +474,8 @@ button { font-family: inherit; }
   flex-shrink: 0; max-width: 140px; opacity: .9;
 }
 .bm-folder:hover { background: var(--chrome-hover); opacity: 1; }
-.bm-folder .bf-ico { font-size: 12px; line-height: 1; }
+.bm-folder .bf-ico { display: flex; align-items: center; color: var(--text-dim); }
+.bm-folder .bf-ico svg { width: 13px; height: 13px; display: block; }
 .bm-folder .bf-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bm-folder .bf-count {
   font-size: 11px; color: var(--text-dim);

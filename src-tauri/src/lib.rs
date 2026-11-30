@@ -3790,6 +3790,16 @@ fn pw_update(id: String, username: String, password: String, note: Option<String
 /// 密码管理工具进入站点详情前必须通过。返回 verified / not_available / denied。
 #[tauri::command]
 async fn verify_user_consent(app: AppHandle) -> String {
+    // 弹 Windows Hello / 凭据 UI 前先把主窗口置前：凭据对话框会以当前前台窗口为
+    // 宿主，如果焦点还停在网页 WebView 子窗口或后台，弹窗可能被主窗口挡在后面。
+    // 先 show + set_focus，让凭据 UI 挂到前台窗口并显示在最上层。
+    #[cfg(desktop)]
+    {
+        if let Some(w) = app.get_window("main") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
     let res = tauri::async_runtime::spawn_blocking(|| {
         #[cfg(windows)]
         {

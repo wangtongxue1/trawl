@@ -1,7 +1,7 @@
 {
   "name": "yuansou-browser",
   "private": true,
-  "version": "0.7.34",
+  "version": "0.8.3",
   "scripts": {
     "tauri": "tauri"
   },

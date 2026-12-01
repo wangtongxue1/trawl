@@ -1283,8 +1283,22 @@ listen('refocus', () => {
   const n = address.value.length;
   try { address.setSelectionRange(n, n); } catch (_) {}
 });
-invoke('initial_state').then((s) => { state = s; render(); reportLayout(); })
-  .catch((err) => reportError(`initial_state FAILED: ${String(err)}`));
+invoke('initial_state').then((s) => {
+  state = s; render(); reportLayout();
+  // 启动遮罩淡出：等首屏渲染 + 全屏切换都稳定后再揭开，避免露出尺寸跳变
+  const veil = document.getElementById('fs-veil');
+  if (veil) {
+    setTimeout(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('on')));
+    }, 260);
+  }
+})
+  .catch((err) => {
+    reportError(`initial_state FAILED: ${String(err)}`);
+    // 初始化失败也要揭开遮罩，避免永久盖住
+    const veil = document.getElementById('fs-veil');
+    if (veil) veil.classList.remove('on');
+  });
 
 listen('shortcut', (ev) => {
   const p = ev.payload;

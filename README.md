@@ -5,7 +5,7 @@
 个人浏览器，**Tauri 2 + WebView2/WKWebView** 实现，覆盖 Windows、macOS、Android。
 Trawl 取意「拖网」——一张网撒过所有搜索引擎，捞回全部结果再筛。
 
-当前版本：**v0.10.5**
+当前版本：**v0.10.6**
 
 ## 功能亮点
 
@@ -96,10 +96,10 @@ Trawl 取意「拖网」——一张网撒过所有搜索引擎，捞回全部�
    （早期启动白屏就是这个原因），本地页面 URL 统一用 `versioned_url()` 构造。
 8. **平台专属 API 必须 `#[cfg]` 门控**——Win32（热键 / DPAPI / GDI 截图）、winreg 等只在
    `#[cfg(windows)]` 内使用；非 Windows 目标提供无害降级实现。
-9. **SPA 页面标题事件会丢**——hash 路由后台（如 GIC）的 `document.title` 事件常在 webview 创建
-   早期就过去，`on_document_title_changed` 收不到。页面加载完成后用 `Webview::eval_with_callback`
-   主动读一次 title 兜底；WebView2 下回调返回的是 ResultAsJson 字符串（带引号），需 `trim_matches('"')`。
-   通用标题（首页/Home）用域名占位，避免标签卡在"首页"。
+9. **刷新/导航时隐藏页面 webview 防黑帧**——`on_page_load(Started)` 时把 http 页面从
+   `ready_webviews` 移除并 hide，`Finished` 时重新 insert + show_active_tab。刷新期间露出下层
+   chrome 主题底色，避免 WebView2 重载黑帧。注意标签标题由 `on_document_title_changed` 管理，
+   不要按 url 是否 trawl:// 跳过（时序竞争会卡在旧标题），按标题本身判断内部页即可。
 10. **浮层 HTML 背景不要用 `transparent`**——WebView2 不支持真透明，会渲染成白；配 padding 会露白边。
     浮层卡片要么铺满 webview，要么背景与卡片同色。
 11. **打开内容的入口语义**——首页按钮 `navigate` 覆盖当前标签；书签栏/书签下拉 `navigate_new_tab`
@@ -138,7 +138,7 @@ main 分支 push 只跑快速检查（`.github/workflows/ci.yml`，Windows / mac
 
 ```bash
 git push origin main
-git tag v0.10.5 && git push origin v0.10.5  # 只有 tag 会触发 Release 构建
+git tag v0.10.6 && git push origin v0.10.6  # 只有 tag 会触发 Release 构建
 # 构建完成后 Release 为草稿态，检查产物后在网页/API 上转正式（make_latest）
 ```
 

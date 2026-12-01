@@ -1325,19 +1325,13 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
             if let Some(t) = tabs.iter_mut().find(|t| t.id == lid) {
                 // 不能用 t.url 是否 trawl:// 来判断内部页：从首页(trawl://newtab)
                 // 导航到外部网页时，标题事件常早于 on_page_load 更新 url，
-                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在旧标题。
+                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在"首页"。
+                // 改为按标题本身判断：内部页的 document.title 是已知固定值，跳过即可；
+                // 外部网页标题照常更新。
                 let internal_title = title == "新标签页" || title == "设置"
                     || title == "密码管理工具" || title == "Trawl";
                 if !internal_title {
-                    // 纯通用标题（如 GIC 后台自身的 document.title="首页"）辨识度低，
-                    // 用域名做标签名，避免用户误以为是"首页/新标签页"。
-                    let generic = matches!(title.as_str(), "首页" | "主页" | "Home" | "Index" | "首页 - ");
-                    t.title = if generic && (t.url.starts_with("http://") || t.url.starts_with("https://")) {
-                        let h = host_key(&t.url);
-                        if h.is_empty() { title } else { h }
-                    } else {
-                        title
-                    };
+                    t.title = title;
                 }
             }
         }
@@ -1368,6 +1362,16 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
                 }
             }
         }
+        // 刷新/导航期间隐藏页面 webview，避免 WebView2 重载时的黑帧闪烁：
+        // 隐藏后露出下层 chrome 的主题底色，加载完成再显示。
+        // 用 ready_webviews 控制，避免 push_state→show_active_tab 把它提前显示出来。
+        if is_http && !is_internal_page {
+            let st = app_pl.state::<AppState>();
+            if started {
+                st.ready_webviews.lock().unwrap().remove(&lid);
+                if let Some(wv) = app_pl.get_webview(&lid) { let _ = wv.hide(); }
+            }
+        }
         if let Some((u, ti)) = record {
             let st = app_pl.state::<AppState>();
             record_history(&st, &u, &ti);
@@ -1383,36 +1387,6 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
                     if active {
                         show_active_tab(&app_pl, &st);
                     }
-                }
-            }
-            // 标题兜底：SPA（如 hash 路由的后台）document.title 事件常在 webview
-            // 创建早期丢失，导致标签停在域名占位。加载完成后主动读一次真实标题。
-            if is_http && !is_internal_page {
-                let app_cb = app_pl.clone();
-                let lid_cb = lid.clone();
-                let wv = app_pl.get_webview(&lid);
-                if let Some(wv) = wv {
-                    let _ = wv.eval_with_callback(
-                        "new Promise(r => setTimeout(() => r(document.title), 500))",
-                        move |title_raw| {
-                            // ResultAsJson 会把字符串序列化成带引号的 JSON，去掉首尾引号
-                            let title = title_raw.trim().trim_matches('"').trim().to_string();
-                            if title.is_empty() || title == "null" { return; }
-                            let generic = matches!(title.as_str(), "首页" | "主页" | "Home" | "Index");
-                            if generic { return; }  // 通用词不覆盖域名占位
-                            let st = app_cb.state::<AppState>();
-                            let mut tabs = st.tabs.lock().unwrap();
-                            if let Some(t) = tabs.iter_mut().find(|t| t.id == lid_cb) {
-                                // 只在当前是占位态时覆盖：加载中 / 通用词 / 等于本页域名。
-                                // 不覆盖已由 title 事件设好的真实标题。
-                                let host = host_key(&t.url);
-                                let placeholder = t.title.starts_with("加载中")
-                                    || matches!(t.title.as_str(), "首页" | "主页" | "Home" | "Index")
-                                    || (!host.is_empty() && t.title == host);
-                                if placeholder { t.title = title.clone(); push_state(&app_cb); }
-                            }
-                        },
-                    );
                 }
             }
         }
@@ -2726,11 +2700,6 @@ fn navigate(app: AppHandle, input: String) {
                         t.title = "设置".to_string();
                     } else if target == "trawl://passwords" {
                         t.title = "密码管理工具".to_string();
-                    } else if target.starts_with("http://") || target.starts_with("https://") {
-                        // 外部网页先用域名占位，等真实标题事件覆盖；避免从首页
-                        // 导航过来后标签卡在"首页"这类通用词。
-                        let h = host_key(&target);
-                        if !h.is_empty() { t.title = h; }
                     }
                 }
             }
@@ -4250,15 +4219,7 @@ fn restore_state(app: &AppHandle) {
         }
         if let Ok(id) = create_tab(app, &state, t.url.clone(), t.workspace_id.clone(), false) {
             if let Some(tab) = state.tabs.lock().unwrap().iter_mut().find(|x| x.id == id) {
-                // 恢复标题：外部网页不信任保存的旧 title（历史 bug 可能把错误标题
-                // 如"首页"存盘），改用域名做占位，等网页 on_document_title_changed
-                // 上报真实标题再覆盖；内部页/纯本地页保留保存值。
-                tab.title = if t.url.starts_with("http://") || t.url.starts_with("https://") {
-                    let h = host_key(&t.url);
-                    if h.is_empty() { t.title.clone() } else { h }
-                } else {
-                    t.title.clone()
-                };
+                tab.title = t.title.clone();
                 tab.pinned = t.pinned;
                 tab.folder_id = t.folder_id.clone().filter(|fid| {
                     state.folders.lock().unwrap().iter().any(|f| f.id == *fid)

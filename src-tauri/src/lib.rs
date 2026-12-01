@@ -1814,21 +1814,9 @@ const PAGE_BRIDGE: &str = r#"
   }
 
   // 取明文：先尝试 reveal（5 分钟内验证过可直接取），否则触发系统验证
+  // 直接取明文：按用户要求去掉 PIN / Windows Hello 验证。
   function revealWithVerify(id) {
-    return pwInv('pw_reveal', { id: id }).catch(function (err) {
-      return pwInv('verify_user_consent').then(function (r) {
-        if (r === 'verified') return pwInv('pw_reveal', { id: id });
-        // not_available（未配 Hello）或 denied（用户取消）：都给一次降级确认，
-        // 避免"点了没反应"——Edge 在无生物识别时也是弹确认后填入。
-        var msg = r === 'denied'
-          ? '本机身份验证未通过。\n仍要填入已保存的密码吗？'
-          : '本机未配置 Windows Hello / PIN。\n仍要填入密码吗？';
-        if (window.confirm(msg)) {
-          return pwInv('pw_confirm_insecure').then(function () { return pwInv('pw_reveal', { id: id }); });
-        }
-        throw err;
-      });
-    });
+    return pwInv('pw_reveal', { id: id });
   }
 
   function fillCredential(c, field) {
@@ -3698,19 +3686,10 @@ fn pw_match(host: String) -> Vec<PwEntry> {
     out
 }
 
-/// 密码显示有效期（秒）：验证通过后 5 分钟内可取明文
-const PW_REVEAL_WINDOW_SECS: u64 = 300;
-
-/// 单条取明文密码：必须在近期（5 分钟内）通过本机身份验证。
-/// 这是真正的安全边界——明文不进列表、不长期缓存在前端。
+/// 单条取明文密码：按用户要求不做本机身份验证，直接返回明文用于自动填充。
+/// 明文不进列表（pw_list 仍只返回元数据），仅在按需取单条时下发。
 #[tauri::command]
-fn pw_reveal(app: AppHandle, id: String) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    let verified_at = *state.pw_verified_at.lock().unwrap();
-    let now = now_ts();
-    if verified_at == 0 || now.saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
-        return Err(String::from("需要先通过本机身份验证才能查看密码"));
-    }
+fn pw_reveal(id: String) -> Result<String, String> {
     let record = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
     pw_unprotect(&record.id, &record.blob)
@@ -3727,12 +3706,7 @@ fn pw_confirm_insecure(app: AppHandle) {
 
 /// 后端安全检查：只返回重复/弱口令的条目 id，不返回明文密码本身
 #[tauri::command]
-fn pw_check(app: AppHandle) -> serde_json::Value {
-    let state = app.state::<AppState>();
-    let verified_at = *state.pw_verified_at.lock().unwrap();
-    if verified_at == 0 || now_ts().saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
-        return serde_json::json!({ "need_verify": true, "reused": [], "weak": [] });
-    }
+fn pw_check() -> serde_json::Value {
     let mut plaintexts: Vec<(String, String)> = Vec::new();
     for r in load_pw_records() {
         if let Ok(p) = pw_unprotect(&r.id, &r.blob) {
@@ -6010,9 +5984,9 @@ fn desktop_run() {
                 )
                 .map_err(|e| format!("创建UI webview失败: {e}"))?;
             debug_log("=== setup: chrome webview added ===");
-            // 启动即全屏：放在 chrome webview 添加之后，让内容层先就绪，
-            // 避免全屏瞬间只露出空窗口黑底（F11 可退出全屏）。
-            let _ = window.set_fullscreen(true);
+            // 启动即最大化（保留任务栏，不像真全屏那样遮住 dock）。
+            // 放在 chrome webview 添加之后；尺寸跳变由前端 #fs-veil 遮罩盖住。
+            let _ = window.maximize();
             // 预热浮层放在创建线程里做：add_child 不能在主线程调用
             spawn_create(app.handle(), |app| warm_popups(app));
             Ok(())

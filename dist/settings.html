@@ -1642,27 +1642,7 @@ async function renderPwList() {
         showBtn.textContent = '显示';
         return;
       }
-      showBtn.disabled = true;
-      showBtn.textContent = '验证中…';
-      let ok = false;
-      try {
-        const r = await window.__TAURI__.core.invoke('verify_user_consent');
-        ok = r === 'verified';
-        if (r === 'not_available') {
-          ok = await confirmBox(
-            '本机未启用身份验证，无法安全显示密码。\n建议到「设置 → 本机密码管理」配置本机验证。\n\n仍要显示吗？',
-            '需要确认', '仍要显示');
-          if (ok) await window.__TAURI__.core.invoke('pw_confirm_insecure').catch(() => {});
-        }
-      } catch { ok = false; }
-      showBtn.disabled = false;
-      if (!ok) {
-        showBtn.textContent = '验证未通过';
-        report('身份验证未通过，未显示密码');
-        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
-        return;
-      }
-      // 验证通过后按需取明文（后端校验验证时间戳，列表本身不含密码）
+      // 按用户要求不做本机身份验证，直接取明文（列表本身不含密码）
       let plain;
       try { plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id }); }
       catch (err) {

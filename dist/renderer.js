@@ -1324,24 +1324,23 @@ listen('shortcut', (ev) => {
   else if (what === 'fullscreen') toggleFullscreen();
 });
 
-// 全屏状态（启动即全屏，见 lib.rs setup 的 set_fullscreen）；F11 切换。
+// 最大化状态（启动即最大化，见 lib.rs setup 的 maximize）；F11 切换。
 // 切换时先用遮罩淡入盖住 chrome，等窗口尺寸跳变完成后再淡出，过渡更丝滑。
-let isFullscreen = true;
+let isMaximized = true;
 let fsSwitching = false;
 function toggleFullscreen() {
   if (fsSwitching) return;
   fsSwitching = true;
   const veil = document.getElementById('fs-veil');
-  const next = !isFullscreen;
   const show = () => { if (veil) veil.classList.add('on'); };
   const hide = () => { if (veil) veil.classList.remove('on'); };
   show();
   // 等遮罩完全不透明（.18s）再切窗口，尺寸跳变被盖住
   setTimeout(() => {
-    invoke('plugin:window|set_fullscreen', { fullscreen: next })
+    invoke('win_toggle_maximize')
       .catch(() => {})
       .finally(() => {
-        isFullscreen = next;
+        isMaximized = !isMaximized;
         // 等一帧让新尺寸下的 chrome 画好，再淡出遮罩
         requestAnimationFrame(() => requestAnimationFrame(() => {
           hide();

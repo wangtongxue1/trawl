@@ -359,8 +359,8 @@ function buildBmItem(b) {
   name.textContent = b.title || host;
   el.appendChild(name);
   if (host) fillFavicon(fav, host, letter, '#24292f');
-  el.onclick = () => invoke('navigate', { input: b.url })
-    .then(() => navPush(state.activeTab, b.url))
+  // 打开书签一律新开标签，不覆盖当前有内容的标签（只有首页按钮才覆盖）
+  el.onclick = () => invoke('navigate_new_tab', { input: b.url })
     .catch((err) => {
       reportError(`navigate FAILED: ${String(err)}`);
       chromeToast('打开书签失败，请检查网址');
@@ -443,8 +443,8 @@ function buildBmFolderChip(node) {
 // 说明：chrome 的 DOM 层会被标签页的原生 webview 盖住，所以下拉必须用独立浮层 webview。
 // 子文件夹点击后再开一层浮层（ctxmenu_pick 会保留新浮层、不误关）。
 function openBmHere(b) {
-  invoke('navigate', { input: b.url })
-    .then(() => navPush(state.activeTab, b.url))
+  // 新开标签打开书签，不覆盖当前有内容的标签
+  invoke('navigate_new_tab', { input: b.url })
     .catch(() => chromeToast('打开书签失败，请检查网址'));
 }
 // 收集目录下所有书签（含子目录）

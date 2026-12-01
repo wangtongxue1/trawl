@@ -1307,15 +1307,39 @@ listen('shortcut', (ev) => {
   else if (what === 'zoom_reset') invoke('zoom_page', { delta: 0 });
   else if (what === 'translate') openTranslateMenu();
   else if (what === 'reopen_tab') reopenClosedTab();
+  else if (what === 'fullscreen') toggleFullscreen();
 });
 
 // 全屏状态（启动即全屏，见 lib.rs setup 的 set_fullscreen）；F11 切换。
+// 切换时先用遮罩淡入盖住 chrome，等窗口尺寸跳变完成后再淡出，过渡更丝滑。
 let isFullscreen = true;
+let fsSwitching = false;
+function toggleFullscreen() {
+  if (fsSwitching) return;
+  fsSwitching = true;
+  const veil = document.getElementById('fs-veil');
+  const next = !isFullscreen;
+  const show = () => { if (veil) veil.classList.add('on'); };
+  const hide = () => { if (veil) veil.classList.remove('on'); };
+  show();
+  // 等遮罩完全不透明（.18s）再切窗口，尺寸跳变被盖住
+  setTimeout(() => {
+    invoke('plugin:window|set_fullscreen', { fullscreen: next })
+      .catch(() => {})
+      .finally(() => {
+        isFullscreen = next;
+        // 等一帧让新尺寸下的 chrome 画好，再淡出遮罩
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          hide();
+          fsSwitching = false;
+        }));
+      });
+  }, 190);
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F11') {
     e.preventDefault();
-    isFullscreen = !isFullscreen;
-    invoke('plugin:window|set_fullscreen', { fullscreen: isFullscreen }).catch(() => {});
+    toggleFullscreen();
     return;
   }
   // 修饰键按平台判断：macOS 认 ⌘(metaKey)，Windows 认 Ctrl(ctrlKey)；

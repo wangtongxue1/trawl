@@ -5641,7 +5641,7 @@ const MOD_ALT_NR: u32 = 0x0001 | 0x4000;
 const MOD_CTRL_NR: u32 = 0x0002 | 0x4000;
 const MOD_CTRL_SHIFT_NR: u32 = 0x0002 | 0x0004 | 0x4000;
 
-const HOTKEYS: [(i32, u32, u32); 19] = [
+const HOTKEYS: [(i32, u32, u32); 20] = [
     (1, MOD_CTRL_NR, b'T' as u32),
     (2, MOD_CTRL_NR, b'H' as u32),
     (3, MOD_CTRL_NR, b'F' as u32),
@@ -5664,6 +5664,7 @@ const HOTKEYS: [(i32, u32, u32); 19] = [
     // Ctrl+Shift+T 恢复最近关闭标签；Ctrl+Shift+L 标签列表。
     (18, MOD_CTRL_SHIFT_NR, b'T' as u32),
     (19, MOD_CTRL_SHIFT_NR, b'L' as u32),
+    (20, 0, 0x7A), // VK_F11 全屏切换（无修饰键）
 ];
 
 /// 非 Windows 平台：热键依赖 Win32 RegisterHotKey，暂不提供
@@ -5740,6 +5741,7 @@ fn start_global_hotkeys(app: AppHandle) {
                         17 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tab_prev" })); }
                         18 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "reopen_tab" })); }
                         19 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tablist" })); }
+                        20 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "fullscreen" })); }
                         _ => {}
                     }
                 }

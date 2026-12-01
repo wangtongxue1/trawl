@@ -5,6 +5,15 @@
 <title>Trawl</title>
 <link rel="stylesheet" href="style.css?v=0.7.30">
 <style>
+/* 全屏切换过渡遮罩：盖住窗口尺寸跳变的瞬间，让切换丝滑 */
+#fs-veil {
+  position: fixed; inset: 0; z-index: 2147483000;
+  background: var(--chrome, #f3f5f8);
+  opacity: 0; pointer-events: none;
+  transition: opacity .18s ease;
+}
+:root[data-theme="dark"] #fs-veil { background: #15181c; }
+#fs-veil.on { opacity: 1; }
 /* 更新提示条（Edge 式，右上角滑入） */
 #update-banner {
   position: fixed; top: 104px; right: 14px; z-index: 900;
@@ -91,6 +100,7 @@
 <script src="skin.js"></script>
 </head>
 <body>
+  <div id="fs-veil"></div>
   <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>

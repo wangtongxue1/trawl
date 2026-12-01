@@ -5966,6 +5966,8 @@ fn desktop_run() {
                 // Windows 下 undecorated_resizing 会自动挂上边缘缩放钩子。
                 .decorations(false)
                 .shadow(true)
+                // 窗口底色跟 chrome 一致（浅灰），避免全屏/启动瞬间露出黑底
+                .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff))
                 .build()
                 .map_err(|e| format!("创建主窗口失败: {e}"))?;
             // 启动居中 + 分辨率适配：默认尺寸不超过主屏的 88%（逻辑像素），
@@ -5982,9 +5984,6 @@ fn desktop_run() {
                     let _ = window.center();
                 }
             }
-            // 启动即全屏（沉浸式）：占满屏幕。自定义 chrome（标签栏/地址栏）在
-            // webview 内，全屏后仍可见；Alt+F4 / F11 可退出全屏。
-            let _ = window.set_fullscreen(true);
             let size = window.inner_size().unwrap_or_default();
             debug_log("=== setup: main window created, adding chrome webview ===");
             // 初始化内容区布局（逻辑像素），避免第一帧标签页用 800x600 的默认值
@@ -6009,6 +6008,9 @@ fn desktop_run() {
                 )
                 .map_err(|e| format!("创建UI webview失败: {e}"))?;
             debug_log("=== setup: chrome webview added ===");
+            // 启动即全屏：放在 chrome webview 添加之后，让内容层先就绪，
+            // 避免全屏瞬间只露出空窗口黑底（F11 可退出全屏）。
+            let _ = window.set_fullscreen(true);
             // 预热浮层放在创建线程里做：add_child 不能在主线程调用
             spawn_create(app.handle(), |app| warm_popups(app));
             Ok(())

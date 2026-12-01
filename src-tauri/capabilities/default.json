@@ -136,6 +136,7 @@
     "core:default",
     "core:window:allow-internal-toggle-maximize",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-start-dragging"
+    "core:window:allow-start-dragging",
+    "core:webview:allow-internal-toggle-devtools"
   ]
 }

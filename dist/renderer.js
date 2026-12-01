@@ -1075,8 +1075,8 @@ $('#btn-reload').onclick = () => {
 };
 $('#btn-home').onclick = () => {
   const hp = state.settings?.homepage || 'trawl://newtab';
-  if (hp.startsWith('trawl://')) invoke('open_internal', { page: hp.slice('trawl://'.length) });
-  else invoke('navigate', { input: hp });
+  // 覆盖当前标签返回首页，不新开标签（navigate 识别 trawl:// 内部协议）
+  invoke('navigate', { input: hp });
 };
 $('#btn-star').onclick = toggleStar;
 $('#btn-translate').onclick = openTranslateMenu;
@@ -1322,11 +1322,12 @@ listen('shortcut', (ev) => {
   else if (what === 'translate') openTranslateMenu();
   else if (what === 'reopen_tab') reopenClosedTab();
   else if (what === 'fullscreen') toggleFullscreen();
+  else if (what === 'devtools') toggleDevtools();
 });
 
-// 最大化状态（启动即最大化，见 lib.rs setup 的 maximize）；F11 切换。
-// 切换时先用遮罩淡入盖住 chrome，等窗口尺寸跳变完成后再淡出，过渡更丝滑。
-let isMaximized = true;
+// F11 真全屏切换：启动是最大化（保留任务栏），F11 进入全屏（隐藏任务栏+chrome 铺满），
+// 再按 F11 回到最大化。用内置 window set_fullscreen，不是缩小窗口。
+let isFullscreen = false;
 let fsSwitching = false;
 function toggleFullscreen() {
   if (fsSwitching) return;
@@ -1335,13 +1336,14 @@ function toggleFullscreen() {
   const show = () => { if (veil) veil.classList.add('on'); };
   const hide = () => { if (veil) veil.classList.remove('on'); };
   show();
-  // 等遮罩完全不透明（.18s）再切窗口，尺寸跳变被盖住
   setTimeout(() => {
-    invoke('win_toggle_maximize')
+    const next = !isFullscreen;
+    invoke('plugin:window|set_fullscreen', { fullscreen: next })
       .catch(() => {})
       .finally(() => {
-        isMaximized = !isMaximized;
-        // 等一帧让新尺寸下的 chrome 画好，再淡出遮罩
+        isFullscreen = next;
+        // 全屏后窗口尺寸变了，重新上报内容区布局（内部有防重复）
+        reportLayout();
         requestAnimationFrame(() => requestAnimationFrame(() => {
           hide();
           fsSwitching = false;
@@ -1349,10 +1351,23 @@ function toggleFullscreen() {
       });
   }, 190);
 }
+
+// F12 开发者工具：对当前活动标签的 webview 开关 DevTools
+function toggleDevtools() {
+  const tab = activeTab();
+  const label = tab ? tab.id : (state.activeTab || undefined);
+  invoke('plugin:webview|internal_toggle_devtools', label ? { label } : {})
+    .catch(() => {});
+}
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F11') {
     e.preventDefault();
     toggleFullscreen();
+    return;
+  }
+  if (e.key === 'F12') {
+    e.preventDefault();
+    toggleDevtools();
     return;
   }
   // 修饰键按平台判断：macOS 认 ⌘(metaKey)，Windows 认 Ctrl(ctrlKey)；

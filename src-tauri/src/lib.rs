@@ -648,7 +648,7 @@ fn resolve_input(input: &str, settings: &Settings) -> String {
     if s.is_empty() {
         return HOME_URL.to_string();
     }
-    if s.starts_with("http://") || s.starts_with("https://") {
+    if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("trawl://") {
         return s.to_string();
     }
     if looks_like_host(s) {
@@ -2677,16 +2677,28 @@ fn navigate(app: AppHandle, input: String) {
                     t.loading = true;
                 }
             }
-            let url: tauri::Url = match target.parse() {
-                Ok(u) => u,
-                Err(e) => {
-                    debug_log(&format!("navigate 解析失败 {}: {}", target, e));
-                    return;
+            // 内部页（trawl://newtab 等）必须经过 webview_url 转成实际 html 路径，
+            // 直接 navigate trawl:// 协议不会加载内置页（首页按钮覆盖当前标签要用）。
+            let target_url = if target.starts_with("trawl://") {
+                match webview_url(&target) {
+                    Ok(WebviewUrl::External(u)) => u,
+                    _ => {
+                        debug_log(&format!("navigate 内部页解析失败 {}", target));
+                        return;
+                    }
+                }
+            } else {
+                match target.parse() {
+                    Ok(u) => u,
+                    Err(e) => {
+                        debug_log(&format!("navigate 解析失败 {}: {}", target, e));
+                        return;
+                    }
                 }
             };
             match app.get_webview(&id) {
                 Some(wv) => {
-                    let _ = wv.navigate(url);
+                    let _ = wv.navigate(target_url);
                 }
                 None => {
                     // 懒创建：该标签还没有 webview，交给工作线程补建
@@ -4767,6 +4779,7 @@ fn win_toggle_maximize(app: AppHandle) {
     }
 }
 
+
 #[tauri::command]
 #[cfg(desktop)]
 fn win_close(app: AppHandle) {
@@ -5615,7 +5628,7 @@ const MOD_ALT_NR: u32 = 0x0001 | 0x4000;
 const MOD_CTRL_NR: u32 = 0x0002 | 0x4000;
 const MOD_CTRL_SHIFT_NR: u32 = 0x0002 | 0x0004 | 0x4000;
 
-const HOTKEYS: [(i32, u32, u32); 20] = [
+const HOTKEYS: [(i32, u32, u32); 21] = [
     (1, MOD_CTRL_NR, b'T' as u32),
     (2, MOD_CTRL_NR, b'H' as u32),
     (3, MOD_CTRL_NR, b'F' as u32),
@@ -5639,6 +5652,7 @@ const HOTKEYS: [(i32, u32, u32); 20] = [
     (18, MOD_CTRL_SHIFT_NR, b'T' as u32),
     (19, MOD_CTRL_SHIFT_NR, b'L' as u32),
     (20, 0, 0x7A), // VK_F11 全屏切换（无修饰键）
+    (21, 0, 0x7B), // VK_F12 开发者工具（无修饰键）
 ];
 
 /// 非 Windows 平台：热键依赖 Win32 RegisterHotKey，暂不提供
@@ -5716,6 +5730,7 @@ fn start_global_hotkeys(app: AppHandle) {
                         18 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "reopen_tab" })); }
                         19 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tablist" })); }
                         20 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "fullscreen" })); }
+                        21 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "devtools" })); }
                         _ => {}
                     }
                 }

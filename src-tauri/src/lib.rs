@@ -1323,7 +1323,14 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
             let st = app2.state::<AppState>();
             let mut tabs = st.tabs.lock().unwrap();
             if let Some(t) = tabs.iter_mut().find(|t| t.id == lid) {
-                if !t.url.starts_with("trawl://") {
+                // 不能用 t.url 是否 trawl:// 来判断内部页：从首页(trawl://newtab)
+                // 导航到外部网页时，标题事件常早于 on_page_load 更新 url，
+                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在"首页"。
+                // 改为按标题本身判断：内部页的 document.title 是已知固定值，跳过即可；
+                // 外部网页标题照常更新。
+                let internal_title = title == "新标签页" || title == "设置"
+                    || title == "密码管理工具" || title == "Trawl";
+                if !internal_title {
                     t.title = title;
                 }
             }
@@ -2675,6 +2682,15 @@ fn navigate(app: AppHandle, input: String) {
                 if let Some(t) = tabs.iter_mut().find(|t| t.id == id) {
                     t.url = target.clone();
                     t.loading = true;
+                    // 内部页标题由 Rust 侧管理（on_document_title_changed 会跳过内部标题），
+                    // 这里主动设置，避免从外部网页返回首页时标签卡在旧标题。
+                    if target == "trawl://newtab" {
+                        t.title = "新标签页".to_string();
+                    } else if target.starts_with("trawl://settings") {
+                        t.title = "设置".to_string();
+                    } else if target == "trawl://passwords" {
+                        t.title = "密码管理工具".to_string();
+                    }
                 }
             }
             // 内部页（trawl://newtab 等）必须经过 webview_url 转成实际 html 路径，

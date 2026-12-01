@@ -1385,6 +1385,36 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
                     }
                 }
             }
+            // 标题兜底：SPA（如 hash 路由的后台）document.title 事件常在 webview
+            // 创建早期丢失，导致标签停在域名占位。加载完成后主动读一次真实标题。
+            if is_http && !is_internal_page {
+                let app_cb = app_pl.clone();
+                let lid_cb = lid.clone();
+                let wv = app_pl.get_webview(&lid);
+                if let Some(wv) = wv {
+                    let _ = wv.eval_with_callback(
+                        "new Promise(r => setTimeout(() => r(document.title), 500))",
+                        move |title_raw| {
+                            // ResultAsJson 会把字符串序列化成带引号的 JSON，去掉首尾引号
+                            let title = title_raw.trim().trim_matches('"').trim().to_string();
+                            if title.is_empty() || title == "null" { return; }
+                            let generic = matches!(title.as_str(), "首页" | "主页" | "Home" | "Index");
+                            if generic { return; }  // 通用词不覆盖域名占位
+                            let st = app_cb.state::<AppState>();
+                            let mut tabs = st.tabs.lock().unwrap();
+                            if let Some(t) = tabs.iter_mut().find(|t| t.id == lid_cb) {
+                                // 只在当前是占位态时覆盖：加载中 / 通用词 / 等于本页域名。
+                                // 不覆盖已由 title 事件设好的真实标题。
+                                let host = host_key(&t.url);
+                                let placeholder = t.title.starts_with("加载中")
+                                    || matches!(t.title.as_str(), "首页" | "主页" | "Home" | "Index")
+                                    || (!host.is_empty() && t.title == host);
+                                if placeholder { t.title = title.clone(); push_state(&app_cb); }
+                            }
+                        },
+                    );
+                }
+            }
         }
         push_state(&app_pl);
     });

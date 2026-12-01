@@ -1325,13 +1325,19 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
             if let Some(t) = tabs.iter_mut().find(|t| t.id == lid) {
                 // 不能用 t.url 是否 trawl:// 来判断内部页：从首页(trawl://newtab)
                 // 导航到外部网页时，标题事件常早于 on_page_load 更新 url，
-                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在"首页"。
-                // 改为按标题本身判断：内部页的 document.title 是已知固定值，跳过即可；
-                // 外部网页标题照常更新。
+                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在旧标题。
                 let internal_title = title == "新标签页" || title == "设置"
                     || title == "密码管理工具" || title == "Trawl";
                 if !internal_title {
-                    t.title = title;
+                    // 纯通用标题（如 GIC 后台自身的 document.title="首页"）辨识度低，
+                    // 用域名做标签名，避免用户误以为是"首页/新标签页"。
+                    let generic = matches!(title.as_str(), "首页" | "主页" | "Home" | "Index" | "首页 - ");
+                    t.title = if generic && (t.url.starts_with("http://") || t.url.starts_with("https://")) {
+                        let h = host_key(&t.url);
+                        if h.is_empty() { title } else { h }
+                    } else {
+                        title
+                    };
                 }
             }
         }
@@ -2690,6 +2696,11 @@ fn navigate(app: AppHandle, input: String) {
                         t.title = "设置".to_string();
                     } else if target == "trawl://passwords" {
                         t.title = "密码管理工具".to_string();
+                    } else if target.starts_with("http://") || target.starts_with("https://") {
+                        // 外部网页先用域名占位，等真实标题事件覆盖；避免从首页
+                        // 导航过来后标签卡在"首页"这类通用词。
+                        let h = host_key(&target);
+                        if !h.is_empty() { t.title = h; }
                     }
                 }
             }
@@ -4209,7 +4220,15 @@ fn restore_state(app: &AppHandle) {
         }
         if let Ok(id) = create_tab(app, &state, t.url.clone(), t.workspace_id.clone(), false) {
             if let Some(tab) = state.tabs.lock().unwrap().iter_mut().find(|x| x.id == id) {
-                tab.title = t.title.clone();
+                // 恢复标题：外部网页不信任保存的旧 title（历史 bug 可能把错误标题
+                // 如"首页"存盘），改用域名做占位，等网页 on_document_title_changed
+                // 上报真实标题再覆盖；内部页/纯本地页保留保存值。
+                tab.title = if t.url.starts_with("http://") || t.url.starts_with("https://") {
+                    let h = host_key(&t.url);
+                    if h.is_empty() { t.title.clone() } else { h }
+                } else {
+                    t.title.clone()
+                };
                 tab.pinned = t.pinned;
                 tab.folder_id = t.folder_id.clone().filter(|fid| {
                     state.folders.lock().unwrap().iter().any(|f| f.id == *fid)

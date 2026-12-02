@@ -599,11 +599,10 @@ fn webview_data_dir() -> PathBuf {
     data_root().join("webview-data")
 }
 
-/// 本地资源协议根地址（所有平台统一入口）。
-/// Tauri 内部规则（manager::get_app_url）：Windows/Android 是
-/// `http://tauri.localhost/`，macOS/iOS/Linux 是 `tauri://localhost/`。
-/// 之前桌面端硬编码了 http://tauri.localhost，导致 macOS 版 chrome/内容区
-/// 全部无法加载（打开即白屏），必须按平台选择。
+/// 注：WebView2 的 additional_browser_args 保持 wry 默认值，不额外注入第三方
+/// Chromium flag（微软官方明确警告生产环境勿用未文档的 flag，如
+/// --renderer-process-limit，可能随时失效/导致崩溃）。内存治理改用生命周期策略。
+
 fn tauri_origin() -> &'static str {
     if cfg!(any(windows, target_os = "android")) {
         "http://tauri.localhost/"
@@ -1530,13 +1529,23 @@ fn prune_tab_webviews(app: &AppHandle, state: &AppState) {
         tabs.iter().filter(|t| t.pinned).map(|t| t.id.clone()).collect()
     };
     let lru = state.webview_lru.lock().unwrap().clone();
+    // 会话恢复后 LRU 为空（本次启动还没记录过访问）。此时用 tab 在列表中的位置兜底：
+    // 越靠后越可能是新开/不常用的，优先回收；避免 position 全为 0 导致回收顺序随机。
+    let tab_order: Vec<String> = state.tabs.lock().unwrap().iter().map(|t| t.id.clone()).collect();
 
     // 候选 = 存活 - 活动 - 分屏 - 固定，按 LRU 顺序（队首最旧）排序
     let over = live.len().saturating_sub(MAX_LIVE_TAB_WEBVIEWS);
     let mut candidates: Vec<String> = live.into_iter()
         .filter(|id| Some(id) != active.as_ref() && !split_ids.contains(id) && !pinned.contains(id))
         .collect();
-    candidates.sort_by_key(|id| lru.iter().position(|x| x == id).unwrap_or(0));
+    candidates.sort_by_key(|id| {
+        // 有 LRU 记录用 LRU；没有则用 tab 在列表里的索引（越靠后索引越大 = 越该回收）
+        if lru.is_empty() {
+            tab_order.iter().position(|x| x == id).unwrap_or(0)
+        } else {
+            lru.iter().position(|x| x == id).unwrap_or(usize::MAX)
+        }
+    });
     let to_close: Vec<String> = candidates.into_iter().take(over).collect();
     if to_close.is_empty() { return; }
     debug_log(&format!("prune tab webviews: closing {} (live over {})", to_close.len(), MAX_LIVE_TAB_WEBVIEWS));
@@ -4378,6 +4387,9 @@ fn restore_state(app: &AppHandle) {
         if let Some((id, ws)) = created.get(idx) {
             *state.active_workspace.lock().unwrap() = ws.clone();
             *state.active_tab.lock().unwrap() = Some(id.clone());
+            // 会话恢复后 LRU 是空的：把活动标签记为最近使用，
+            // 这样 prune_tab_webviews 有 LRU 依据，不会随机回收刚恢复的常用标签
+            state.webview_lru.lock().unwrap().push(id.clone());
         }
     }
 }

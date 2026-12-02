@@ -4373,8 +4373,9 @@ dependencies = [
 
 [[package]]
 name = "trawl"
-version = "0.10.6"
+version = "0.10.7"
 dependencies = [
+ "base64 0.22.1",
  "block2",
  "objc2",
  "objc2-foundation",

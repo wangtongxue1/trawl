@@ -20,7 +20,7 @@ fn main() {
         "new_workspace", "open_brandpanel", "open_ctxmenu", "open_data_dir",
         "open_default_apps", "open_download_dir", "open_external", "open_feedback",
         "open_glance", "open_internal", "open_menu", "open_quickbar",
-        "open_standalone_window", "open_tablist", "page_pressed", "print_page",
+        "open_standalone_window", "open_tablist", "page_pressed", "report_favicon", "print_page",
         "promote_glance", "push_suggest", "pw_add", "pw_del",
         "pw_import_csv", "pw_list", "pw_match", "pw_reveal", "pw_check", "pw_confirm_insecure", "pw_update", "remove_bookmark",
         "create_bookmark_folder", "rename_bookmark_folder", "delete_bookmark_folder", "move_bookmark", "rename_bookmark",

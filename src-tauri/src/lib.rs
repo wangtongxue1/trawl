@@ -487,6 +487,10 @@ struct AppState {
     /// 新建的标签 webview 要等这个标记才显示——否则会先闪一帧
     /// WebView2 默认底色（黑屏闪烁的来源），再被页面内容覆盖。
     ready_webviews: Mutex<std::collections::HashSet<String>>,
+    /// 标签 webview 的 LRU 顺序（label，队首最久未用、队尾最近使用）。
+    /// 用于限制同时存活的 WebView2 渲染进程数：标签开多了会内存暴涨卡死，
+    /// 超过上限时回收最久未用的非活动标签 webview（tab 数据保留，切回时懒补建）。
+    webview_lru: Mutex<Vec<String>>,
     /// 移动端：打开的标签元信息（url/title），页面状态不保留（单 webview 架构）
     mob_tabs: Mutex<Vec<MobTab>>,
     /// 移动端：当前激活标签 id
@@ -524,6 +528,7 @@ impl Default for AppState {
             settings: Mutex::new(Settings::default()),
             reader_tabs: Mutex::new(HashMap::new()),
             ready_webviews: Mutex::new(std::collections::HashSet::new()),
+            webview_lru: Mutex::new(Vec::new()),
             mob_tabs: Mutex::new(Vec::new()),
             mob_active: Mutex::new(None),
             cancel_tokens: Mutex::new(HashMap::new()),
@@ -1362,16 +1367,6 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
                 }
             }
         }
-        // 刷新/导航期间隐藏页面 webview，避免 WebView2 重载时的黑帧闪烁：
-        // 隐藏后露出下层 chrome 的主题底色，加载完成再显示。
-        // 用 ready_webviews 控制，避免 push_state→show_active_tab 把它提前显示出来。
-        if is_http && !is_internal_page {
-            let st = app_pl.state::<AppState>();
-            if started {
-                st.ready_webviews.lock().unwrap().remove(&lid);
-                if let Some(wv) = app_pl.get_webview(&lid) { let _ = wv.hide(); }
-            }
-        }
         if let Some((u, ti)) = record {
             let st = app_pl.state::<AppState>();
             record_history(&st, &u, &ti);
@@ -1507,6 +1502,51 @@ fn refresh_view(app: &AppHandle) {
     });
 }
 
+/// 回收超限的标签 webview，限制同时存活的 WebView2 渲染进程数。
+/// 标签开多了（十几个）会有十几个常驻渲染进程，内存暴涨导致卡死。
+/// 策略：保留最近使用的 MAX 个，其余非活动标签 webview 关闭（tab 数据保留，
+/// 切回时 spawn_missing_webviews 自动补建）。活动/分屏/固定标签永不回收。
+#[cfg(desktop)]
+const MAX_LIVE_TAB_WEBVIEWS: usize = 8;
+
+#[cfg(desktop)]
+fn prune_tab_webviews(app: &AppHandle, state: &AppState) {
+    // 统计当前存活的标签 webview（排除 chrome / 浮层）
+    let live: Vec<String> = {
+        let tabs = state.tabs.lock().unwrap();
+        tabs.iter()
+            .filter(|t| app.get_webview(&t.id).is_some())
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    if live.len() <= MAX_LIVE_TAB_WEBVIEWS {
+        return;
+    }
+    let active = state.active_tab.lock().unwrap().clone();
+    let split_ids = state.split.lock().unwrap().clone()
+        .map(|(a, b)| vec![a, b]).unwrap_or_default();
+    let pinned: Vec<String> = {
+        let tabs = state.tabs.lock().unwrap();
+        tabs.iter().filter(|t| t.pinned).map(|t| t.id.clone()).collect()
+    };
+    let lru = state.webview_lru.lock().unwrap().clone();
+
+    // 候选 = 存活 - 活动 - 分屏 - 固定，按 LRU 顺序（队首最旧）排序
+    let over = live.len().saturating_sub(MAX_LIVE_TAB_WEBVIEWS);
+    let mut candidates: Vec<String> = live.into_iter()
+        .filter(|id| Some(id) != active.as_ref() && !split_ids.contains(id) && !pinned.contains(id))
+        .collect();
+    candidates.sort_by_key(|id| lru.iter().position(|x| x == id).unwrap_or(0));
+    let to_close: Vec<String> = candidates.into_iter().take(over).collect();
+    if to_close.is_empty() { return; }
+    debug_log(&format!("prune tab webviews: closing {} (live over {})", to_close.len(), MAX_LIVE_TAB_WEBVIEWS));
+    for id in to_close {
+        state.ready_webviews.lock().unwrap().remove(&id);
+        state.bounds_cache.lock().unwrap().remove(&id);
+        close_webview_later(app, id);
+    }
+}
+
 /// 纯定位：不动 webview 的创建，主线程可以放心调用（如窗口 resize、layout 上报）
 #[cfg(desktop)]
 fn show_active_tab(app: &AppHandle, state: &AppState) {
@@ -1534,6 +1574,12 @@ fn show_active_tab(app: &AppHandle, state: &AppState) {
         let is_active = active.as_deref() == Some(id.as_str()) && ws == active_ws;
         let is_partner = active_in_split && split_ids.iter().any(|x| x == &id) && ws == active_ws;
         if is_active || is_partner {
+            // 更新 LRU：活动/分屏标签移到队尾（最近使用）
+            {
+                let mut lru = state.webview_lru.lock().unwrap();
+                lru.retain(|x| x != &id);
+                lru.push(id.clone());
+            }
             // 只显示已完成首次加载的 webview：新创建的 webview 在页面画出第一帧
             // 之前先保持隐藏（ready_webviews），避免黑屏/白屏闪烁。
             let ready = state.ready_webviews.lock().unwrap().contains(&id);
@@ -1568,6 +1614,8 @@ fn show_active_tab(app: &AppHandle, state: &AppState) {
             let _ = gwv.show();
         }
     }
+    // 标签过多时回收最久未用的非活动 webview，防止 WebView2 进程堆积卡死
+    prune_tab_webviews(app, state);
 }
 
 #[cfg(desktop)]
@@ -1788,6 +1836,9 @@ const PAGE_BRIDGE: &str = r#"
     return '';
   }
   function findFields(el) {
+    // GIC 这类 SPA 账号框和密码框常不在同一个 form（甚至一个无 form），
+    // 只在 form 内找会漏掉密码框，导致密码被填进账号框、要点第二次。
+    // 先在 form 内找，缺哪个就回退到全 document 补齐。
     var form = el.closest ? el.closest('form') : null;
     var root = form || document;
     var all = root.querySelectorAll('input');
@@ -1812,6 +1863,32 @@ const PAGE_BRIDGE: &str = r#"
         var ct = (all[k].type || 'text').toLowerCase();
         if ((ct === 'text' || ct === 'email' || ct === 'tel') && all[k].offsetParent !== null) {
           user = all[k]; break;
+        }
+      }
+    }
+    // 关键兜底：form 内没找全（跨 form / 无 form 的 SPA），回退到全 document 补齐。
+    // 避免密码填进账号框或只填了一半，表现为"点一次不生效、要点两次"。
+    if ((!pw || !user) && form) {
+      var docAll = document.querySelectorAll('input');
+      for (var m = 0; m < docAll.length; m++) {
+        var dinp = docAll[m], dt = (dinp.type || 'text').toLowerCase();
+        if (dt === 'password' && !pw && dinp.offsetParent !== null) pw = dinp;
+        var dhint = ((dinp.name || '') + ' ' + (dinp.id || '') + ' ' +
+                     (dinp.getAttribute('autocomplete') || '') + ' ' + (dinp.placeholder || '')).toLowerCase();
+        if (!user && dt !== 'password' && dt !== 'hidden' && dt !== 'submit' && dt !== 'checkbox'
+            && dinp.offsetParent !== null &&
+            (dt === 'email' || /user|login|account|uname|username/.test(dhint) ||
+             dhint.indexOf(zhUser) >= 0 || dhint.indexOf(zhName) >= 0 || dhint.indexOf(zhLogin) >= 0)) {
+          user = dinp;
+        }
+      }
+      if (!user && pw) {
+        var didx = Array.prototype.indexOf.call(docAll, pw);
+        for (var n = didx - 1; n >= 0 && n >= didx - 6; n--) {
+          var dct = (docAll[n].type || 'text').toLowerCase();
+          if ((dct === 'text' || dct === 'email' || dct === 'tel') && docAll[n].offsetParent !== null) {
+            user = docAll[n]; break;
+          }
         }
       }
     }
@@ -1900,6 +1977,9 @@ const PAGE_BRIDGE: &str = r#"
     pwActiveField = el;
     var panel = document.createElement('div');
     panel.id = '__trawl_pw_panel';
+    // 阻止面板上的 mousedown 转移焦点：否则点账号行会让密码框失焦，
+    // 随后 setVal 重新聚焦触发 focusin→handleFocus→重建面板，表现为"要点两次"。
+    panel.onmousedown = function (e) { e.preventDefault(); };
     panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:240px;max-width:340px;background:#fff;color:#1f2329;border:1px solid #e6e9ef;border-radius:12px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:6px;font:13px/1.5 -apple-system,"Segoe UI",sans-serif';
     var head = document.createElement('div');
     var dot = document.createElement('span');
@@ -1925,7 +2005,8 @@ const PAGE_BRIDGE: &str = r#"
       sd.style.cssText = 'font-size:10.5px;color:#9aa4b2;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
       txt.appendChild(u); txt.appendChild(sd);
       row.appendChild(ico); row.appendChild(txt);
-      row.onclick = function () { fillCredential(c, el); };
+      // 用 mousedown 触发（面板已 preventDefault 焦点转移），一次点击即填入
+      row.onmousedown = function (e) { e.preventDefault(); fillCredential(c, el); };
       panel.appendChild(row);
     });
     document.body.appendChild(panel);
@@ -2029,6 +2110,40 @@ const PAGE_BRIDGE: &str = r#"
   document.addEventListener('click', function (e) {
     if (pwPanel && !pwPanel.contains(e.target) && !fieldKind(e.target)) closePwPanel();
   }, true);
+
+  // ---- 站点真实 favicon 上报（通用：所有 http(s) 页面）----
+  // 页面的图标由 <link rel="icon"> 指定，常不在 /favicon.ico，且 SPA 可能动态插入。
+  // 这里在页面上下文里读取，时机准；多次尝试 + 监听 head 变化覆盖动态插入。
+  (function reportSiteIcon() {
+    if (!/^https?:$/.test(location.protocol)) return;  // 只处理远程网页
+    var reported = '';
+    function grab() {
+      try {
+        var links = document.querySelectorAll('link[rel~="icon"],link[rel="shortcut icon"],link[rel="apple-touch-icon"]');
+        for (var i = 0; i < links.length; i++) {
+          var u = links[i].href;
+          if (u && u !== reported) {
+            reported = u;
+            pwInv('report_favicon', { host: location.hostname, url: u }).catch(function () {});
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+    // DOM 就绪后立即读 + 多次重试（SPA 异步插入图标）
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () {
+        grab(); setTimeout(grab, 600); setTimeout(grab, 2000);
+      }, { once: true });
+    } else {
+      grab(); setTimeout(grab, 600); setTimeout(grab, 2000);
+    }
+    // 监听 head 里新插入的 link（动态换图标的站点）
+    try {
+      new MutationObserver(function () { grab(); }).observe(document.head || document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  })();
 })();
 "#;
 
@@ -2036,6 +2151,39 @@ const PAGE_BRIDGE: &str = r#"
 #[cfg(desktop)]
 fn page_pressed(app: AppHandle) {
     let _ = app.emit_to(CHROME_LABEL, "page-pressed", ());
+}
+
+/// 页面注入脚本上报的真实 favicon URL（通用：所有 http(s) 站点）
+#[tauri::command]
+#[cfg(desktop)]
+fn report_favicon(webview: tauri::Webview, app: AppHandle, host: String, url: String) {
+    if host.is_empty() || url.is_empty() { return; }
+    // 用调用方 webview 的 label（=tab id）区分图标，避免同 host 不同子系统互相覆盖
+    let tab_id = webview.label().to_string();
+    // 后端下载图标转 data URI：chrome 用 <img src=data:...> 显示，
+    // 绕开跨域/cookie/混合内容限制（内网 IP、需登录站点的图标也能显示）。
+    let app_dl = app.clone();
+    let host_dl = host.clone();
+    let url_dl = url.clone();
+    std::thread::spawn(move || {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .danger_accept_invalid_certs(true)  // 内网自签证书
+            .build();
+        let Ok(client) = client else { return };
+        let Ok(resp) = client.get(&url_dl).send() else { return };
+        if !resp.status().is_success() { return; }
+        // 先取 headers（bytes() 会消耗 resp）
+        let mime = resp.headers().get("content-type")
+            .and_then(|v| v.to_str().ok()).unwrap_or("image/png")
+            .split(';').next().unwrap_or("image/png").to_string();
+        let Ok(bytes) = resp.bytes() else { return };
+        if bytes.is_empty() || bytes.len() > 512_000 { return; }  // 忽略超大图标
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let data_uri = format!("data:{};base64,{}", mime, b64);
+        let _ = app_dl.emit_to(CHROME_LABEL, "favicon", serde_json::json!({ "tabId": tab_id, "host": host_dl, "url": data_uri }));
+    });
 }
 
 /// 打开内置页面（settings / extensions 等）为新标签页
@@ -3704,7 +3852,6 @@ fn pw_host_of(site: &str) -> String {
 #[tauri::command]
 fn pw_match(host: String) -> Vec<PwEntry> {
     let target = pw_host_of(&host);
-    debug_log(&format!("[PWDBG] pw_match called host='{}' normalized='{}'", host, target));
     if target.is_empty() { return Vec::new(); }
     let out: Vec<PwEntry> = load_pw_records()
         .into_iter()
@@ -3720,7 +3867,6 @@ fn pw_match(host: String) -> Vec<PwEntry> {
             note: r.note,
         })
         .collect();
-    debug_log(&format!("[PWDBG] pw_match result count={}", out.len()));
     out
 }
 
@@ -4777,6 +4923,8 @@ fn ctxmenu_pick(app: AppHandle, action: String) {
             .unwrap()
             .as_ref()
             .map(|i| i.label.clone());
+        // 若 chrome 在回调里开了新浮层（如"管理全部书签"），overlay.label 已变，不关新浮层；
+        // 否则关掉当前 ctx 菜单。create_popup 自身也会关旧浮层，两处幂等。
         if still == cur {
             close_overlay_inner(app);
         }
@@ -5822,6 +5970,7 @@ fn desktop_run() {
             new_tab,
             open_internal,
             page_pressed,
+            report_favicon,
             close_tabs,
             close_all_tabs_and_newtab,
             set_pins,

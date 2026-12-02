@@ -735,6 +735,12 @@
           "markdownDescription": "Enables the reopen_tab command without any pre-configured scope."
         },
         {
+          "description": "Enables the report_favicon command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-favicon",
+          "markdownDescription": "Enables the report_favicon command without any pre-configured scope."
+        },
+        {
           "description": "Enables the reset_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-reset-settings",
@@ -1453,6 +1459,12 @@
           "type": "string",
           "const": "deny-reopen-tab",
           "markdownDescription": "Denies the reopen_tab command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_favicon command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-favicon",
+          "markdownDescription": "Denies the report_favicon command without any pre-configured scope."
         },
         {
           "description": "Denies the reset_settings command without any pre-configured scope.",

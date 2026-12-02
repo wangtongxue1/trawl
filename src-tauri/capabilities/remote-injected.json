@@ -32,6 +32,7 @@
     "allow-pw-update",
     "allow-pw-del",
     "allow-pw-import-csv",
-    "allow-pw-check"
+    "allow-pw-check",
+    "allow-report-favicon"
   ]
 }

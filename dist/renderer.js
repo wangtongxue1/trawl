@@ -120,8 +120,13 @@ const BRAND_SVG = {
 };
 
 /** 按 host 返回 { kind:'local'|'brand'|'remote'|'none', value } */
-function iconSource(host) {
+// 页面上报的真实图标：按 tabId 存（同 host 不同子系统的图标不能共享，如达摩 gic/haoban/member）
+const FAVICON_BY_TAB = new Map();   // tabId -> url（标签页专用，优先）
+const FAVICON_OVERRIDE = new Map(); // host -> url（书签栏等无 tabId 场景兜底）
+function iconSource(host, tabId) {
   if (!host) return { kind: 'none' };
+  if (tabId && FAVICON_BY_TAB.has(tabId)) return { kind: 'remote', value: FAVICON_BY_TAB.get(tabId) };
+  if (FAVICON_OVERRIDE.has(host)) return { kind: 'remote', value: FAVICON_OVERRIDE.get(host) };
   if (LOCAL_SITE_ICONS[host]) return { kind: 'local', value: LOCAL_SITE_ICONS[host] };
   for (const key of Object.keys(LOCAL_SITE_ICONS)) {
     if (host.endsWith('.' + key)) return { kind: 'local', value: LOCAL_SITE_ICONS[key] };
@@ -135,8 +140,9 @@ function iconSource(host) {
 const FAVICON_CACHE = new Map();
 
 /** 给容器塞入 favicon：优先本地真实图标，失败回退字母。返回字母元素供 onerror 用。 */
-function fillFavicon(box, host, letterEl, brandBg) {
-  const src = iconSource(host);
+function fillFavicon(box, host, letterEl, brandBg, tabId) {
+  const src = iconSource(host, tabId);
+  const cacheKey = tabId || host;
   if (src.kind === 'local') {
     const img = document.createElement('img');
     img.alt = ''; img.src = src.value; img.style.display = 'none';
@@ -151,12 +157,13 @@ function fillFavicon(box, host, letterEl, brandBg) {
     letterEl.style.display = 'none';
     box.appendChild(wrap);
   } else if (src.kind === 'remote') {
-    // 上次失败过的 host 不再重复请求，直接留字母占位
-    if (FAVICON_CACHE.get(host) === 'fail') return;
+    // 页面上报了真实 icon URL 时，即使之前 /favicon.ico 失败过也允许重试
+    const hasOverride = (tabId && FAVICON_BY_TAB.has(tabId)) || FAVICON_OVERRIDE.has(host);
+    if (FAVICON_CACHE.get(cacheKey) === 'fail' && !hasOverride) return;
     const img = document.createElement('img');
     img.alt = ''; img.src = src.value; img.style.display = 'none';
-    img.onload = () => { FAVICON_CACHE.set(host, 'ok'); if (img.naturalWidth > 1) { letterEl.style.display = 'none'; img.style.display = 'block'; } };
-    img.onerror = () => { FAVICON_CACHE.set(host, 'fail'); img.remove(); };
+    img.onload = () => { FAVICON_CACHE.set(cacheKey, 'ok'); if (img.naturalWidth > 1) { letterEl.style.display = 'none'; img.style.display = 'block'; } };
+    img.onerror = () => { FAVICON_CACHE.set(cacheKey, 'fail'); img.remove(); };
     box.appendChild(img);
   }
 }
@@ -193,7 +200,7 @@ function buildFavicon(tab) {
   // 内部页用带背景的 T；外部站点先用域名首字母，本地/品牌真实图标加载后替换
   letter.textContent = isInternal(tab) ? 'T' : (host ? host.charAt(0).toUpperCase() : '·');
   box.appendChild(letter);
-  if (host && !isInternal(tab)) fillFavicon(box, host, letter, '#24292f');
+  if (host && !isInternal(tab)) fillFavicon(box, host, letter, '#24292f', tab.id);
   return box;
 }
 
@@ -571,7 +578,8 @@ function renderBookmarkBar() {
 function tabsSignature() {
   // 签名不含 title：标题变化很频繁（每页导航都变），放进签名会导致整条标签栏全量重建，
   // 悬停/拖拽态全丢。标题改动由 render() 里的轻量同步单独更新文本。
-  return wsTabs().map(t => `${t.id}:${t.pinned}:${t.folderId}:${t.loading}:${t.id === state.activeTab}:${selectedTabs.has(t.id)}`)
+  // 纳入 favicon override 状态：页面真实图标上报后需要重建标签栏才能显示
+  return wsTabs().map(t => `${t.id}:${t.pinned}:${t.folderId}:${t.loading}:${t.id === state.activeTab}:${selectedTabs.has(t.id)}:${FAVICON_BY_TAB.has(t.id) ? 'f' : ''}:${FAVICON_OVERRIDE.has(hostOf(t.url)) ? 'h' : ''}`)
     .concat(state.folders.map(f => `f${f.id}:${f.name}:${expandedFolders.has(f.id)}`))
     .join('|');
 }
@@ -805,24 +813,45 @@ function showTabContextMenu(e, tab) {
     ], 190);
     return;
   }
+  // 先激活该标签，让 nav_reload 等针对活动标签的命令作用在右键的标签上
+  const activate = () => { if (state.activeTab !== tab.id) invoke('activate_tab', { id: tab.id }); };
   const items = [
-    { label: tab.pinned ? '取消固定' : '固定标签', run: () => invoke('toggle_pin', { id: tab.id }) },
-    { label: tab.folderId ? '移出文件夹' : '收入新文件夹', run: async () => {
+    // 在右侧新建标签页：先激活，再新建（新建位置跟随设置，默认末尾）
+    { label: '在右侧新建标签页', run: () => { activate(); invoke('new_tab'); } },
+    { label: tab.folderId ? '移出标签组' : '将标签页添加到新组', run: async () => {
       if (tab.folderId) {
         invoke('move_tab_to_folder', { id: tab.id, folderId: null });
       } else {
-        // 新建时让用户当场命名，避免总是一堆同名的「新文件夹」
-        const name = await promptBox('新文件夹名称', '新文件夹');
+        const name = await promptBox('新标签组名称', '新标签组');
         if (!name || !name.trim()) return;
         invoke('create_folder', { name: name.trim() }).then((fid) => {
           if (fid) invoke('move_tab_to_folder', { id: tab.id, folderId: fid });
         });
       }
     } },
+    { sep: true },
+    { label: '刷新', key: 'Ctrl+R', run: () => { activate(); invoke('nav_reload'); } },
+    { label: '复制标签页', key: 'Ctrl+Shift+K', run: () => invoke('duplicate_tab', { id: tab.id }) },
+    { sep: true },
+    { label: tab.pinned ? '取消固定标签页' : '固定标签页', run: () => invoke('toggle_pin', { id: tab.id }) },
+    { sep: true },
+    { label: '关闭标签页', key: 'Ctrl+W', run: () => invoke('close_tab_cmd', { id: tab.id }) },
+    { label: '关闭其他标签页', disabled: wsTabs().length < 2, run: () => invoke('close_other_tabs', { id: tab.id }) },
+    { label: '关闭右侧标签页', disabled: (() => {
+        const list = wsTabs().filter(t => !t.pinned);
+        return list.findIndex(t => t.id === tab.id) >= list.length - 1;
+      })(), run: () => {
+        const list = wsTabs().filter(t => !t.pinned);
+        const idx = list.findIndex(t => t.id === tab.id);
+        if (idx < 0) return;
+        const ids = list.slice(idx + 1).map(t => t.id);
+        if (ids.length) invoke('close_tabs', { ids });
+      } },
+    { sep: true },
+    { label: '重新打开关闭的标签页', key: 'Ctrl+Shift+T', run: () => invoke('reopen_tab') },
+    { label: '打开垂直标签页', key: 'Ctrl+Shift+,', run: () => invoke('toggle_vertical_tabs') },
   ];
-  items.push({ sep: true });
-  items.push({ label: '关闭标签页', key: 'Ctrl+W', run: () => invoke('close_tab_cmd', { id: tab.id }) });
-  openCtxMenu(e, items, 200);
+  openCtxMenu(e, items, 210);
 }
 
 /** 书签栏右键：编辑书签栏（Edge 风格显示策略） */
@@ -844,7 +873,10 @@ function showBookmarkBarMenu(e) {
   ], 210);
 }
 bookmarkbarEl.addEventListener('contextmenu', (e) => {
+  // 单个书签的右键 menu（打开/删除）由 document 的 .bm-item 监听处理，放行冒泡
+  if (e.target.closest('.bm-item')) return;
   e.preventDefault();
+  e.stopPropagation();  // 书签栏本身的右键：阻断冒泡，避免被 hideContextMenu 清掉动作闭包
   showBookmarkBarMenu(e);
 });
 // 单个书签：额外提供删除
@@ -862,7 +894,10 @@ document.addEventListener('contextmenu', (e) => {
         invoke('remove_bookmark', { url }).catch(() => chromeToast('删除书签失败，请重试'));
       } },
     ], 172);
-  } else if (!e.target.closest('.tab') && !e.target.closest('.folder-chip')) {
+  } else if (!e.target.closest('.tab') && !e.target.closest('.folder-chip')
+             && !e.target.closest('#bookmarkbar') && !e.target.closest('.bookmark-bar')) {
+    // 书签栏右键由 bookmarkbarEl 自己的 contextmenu 监听处理（"管理全部书签"等），
+    // 这里不能再 hideContextMenu()，否则会把刚注册的动作闭包 clear 掉、菜单被关 → 点击没反应。
     hideContextMenu();
   }
 });
@@ -1172,6 +1207,24 @@ window.addEventListener('blur', () => {
 });
 
 listen('state', (ev) => { state = ev.payload; render(); reportLayout(); });
+// 页面真实 favicon：Rust 在加载完成后从 <link rel="icon"> 读到并上报
+listen('favicon', (ev) => {
+  const p = ev.payload || {};
+  if (!p.url) return;
+  const tabId = p.tabId || '';
+  const host = p.host || '';
+  // 同一 tab 上报新图标（如达摩内跳到好办）要更新；同一 tabs 的重复上报忽略
+  if (tabId && FAVICON_BY_TAB.get(tabId) === p.url) return;
+  if (tabId) {
+    FAVICON_BY_TAB.set(tabId, p.url);
+    FAVICON_CACHE.delete(tabId);
+  } else if (host) {
+    if (FAVICON_OVERRIDE.get(host) === p.url) return;
+    FAVICON_OVERRIDE.set(host, p.url);
+    FAVICON_CACHE.delete(host);
+  }
+  render();  // 重建标签栏以应用真实图标
+});
 
 // 浮层（建议面板 / 更多菜单）挂载后会把焦点从地址框上打掉，
 // Rust 侧把窗口焦点还回来之后通知这里，把光标重新放回输入框末尾，
@@ -1338,7 +1391,8 @@ function toggleFullscreen() {
   show();
   setTimeout(() => {
     const next = !isFullscreen;
-    invoke('plugin:window|set_fullscreen', { fullscreen: next })
+    // Tauri 2.12 的 set_fullscreen 命令参数名是 value（不是 fullscreen）
+    invoke('plugin:window|set_fullscreen', { value: next })
       .catch(() => {})
       .finally(() => {
         isFullscreen = next;

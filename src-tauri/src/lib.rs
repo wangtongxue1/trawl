@@ -873,7 +873,10 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
             let st = app.state::<AppState>();
             let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(d) = list.iter_mut().find(|d| d.id == id) {
-                d.state = state.into();
+                // 暂停中的进度写回不能把状态翻回 started，否则 UI 显示"进行中"但进度冻结
+                if !(d.state == "paused" && state == "started") {
+                    d.state = state.into();
+                }
                 d.received = received;
                 d.total = total;
                 d.path = path.display().to_string();
@@ -909,6 +912,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         let client = match reqwest::blocking::Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
             .connect_timeout(std::time::Duration::from_secs(15))
+            // 总超时 30 分钟：正常大文件足够，避免服务器挂起时线程永久卡死、取消令牌永远轮不到检查
+            .timeout(std::time::Duration::from_secs(1800))
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
         {
@@ -981,6 +986,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         mark(&app, "started", received_init, total, &dest);
         let dl_name = dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
         let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "started", "name": dl_name, "id": id }));
+        // 下载开始就弹出下载面板，像 Edge 那样立刻让用户看到进度
+        let _ = app.emit_to(CHROME_LABEL, "open-downloads", serde_json::json!({}));
         push_state(&app);
 
         let mut file = if partial {
@@ -2004,27 +2011,32 @@ const PAGE_BRIDGE: &str = r#"
     } catch (e) { input.value = val; }
   }
 
-  // 取明文必须先经本机原生弹窗确认；远程页拿不到列表，也无法自行放行。
-  function revealWithVerify(id, username) {
-    return pwInv('pw_request_fill', { id: id, site: location.hostname, username: username || '' })
-      .then(function (ok) {
-        if (!ok) throw new Error('已取消填充');
-        return pwInv('pw_reveal', { id: id });
-      });
+  // 明文永不经过网页 JS：注入脚本先给目标输入框打临时标记，
+  // 后端校验站点后自己 eval 填值。恶意脚本无法调用 pw_reveal 取明文。
+  var pwFieldSeq = 0;
+  function markField(el) {
+    if (!el) return '';
+    var key = '__trawl_pw_f_' + (++pwFieldSeq);
+    try { el.setAttribute('data-trawl-fill', key); } catch (e) {}
+    return key;
   }
-
   function fillCredential(c, field) {
     var f = findFields(field);
-    revealWithVerify(c.id, c.username).then(function (plain) {
-      if (f.user) setVal(f.user, c.username || '');
-      if (f.pw) setVal(f.pw, plain);
-      else setVal(field, plain);
-      closePwPanel();
-    }).catch(function (err) {
-      // 验证失败/取消：浮层里给可见反馈，不再静默消失
-      var msg = '填入失败：' + (String(err && err.message || err || '需要本机验证'));
-      showPwHint(field, msg);
-    });
+    var userKey = markField(f.user);
+    var pwKey = markField(f.pw || field);
+    pwInv('pw_autofill', { id: c.id, site: location.hostname, username: c.username || '', userKey: userKey, pwKey: pwKey })
+      .then(function (ok) {
+        if (!ok) throw new Error('填入失败');
+        // 触发 input/change，让站点脚本感知到值变化
+        [f.user, f.pw || field].forEach(function (el) {
+          if (!el) return;
+          try { el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); } catch (e) {}
+        });
+        closePwPanel();
+      }).catch(function (err) {
+        var msg = '填入失败：' + (String(err && err.message || err || '站点不匹配'));
+        showPwHint(field, msg);
+      });
   }
 
   // 在输入框附近显示一条短提示（验证失败 / 无保存账号）
@@ -3265,7 +3277,7 @@ fn toggle_reader(app: AppHandle, id: String) {
 // ==================== 页内沉浸式翻译 ====================
 //
 // 注入脚本只负责在页面内收集段落、展示双语对照；实际翻译经后端 translate_text 完成：
-//   主通道 B站翻译，失败自动降级 Google，均不需要 API Key。
+//   后端按 Azure → 百度 → MyMemory → B站 → Google 自动降级，均不需要用户配置。
 // 旧版在页面内 fetch 微软/Google 的架构已废弃（见下方注释）。脚本自带开关：再次注入即为还原。
 const IMMERSIVE_JS: &str = r#"(() => {
   if (window.__trawlTrActive) {
@@ -3327,7 +3339,7 @@ const IMMERSIVE_JS: &str = r#"(() => {
   }
 
   // 翻译统一走后端代理：后端用 reqwest 直连翻译服务，不受网页 CORS 限制，
-  // 主通道 B站 Index-Translate（免费、国内直连），失败自动降级 Google。
+  // 后端多通道自动降级：Azure → 百度 → MyMemory → B站 → Google。
   // 旧版在页面内 fetch 微软/Google 的架构已废弃：微软 Edge 免费令牌端点已于
   // 2026-07 下线，Google 国内不可达，页面内跨域 fetch 还被 CORS 拦截。
   const invokeTr = (() => {
@@ -3758,14 +3770,25 @@ fn translate_via_google(texts: &[String], to: &str) -> Result<Vec<String>, Strin
 ///  凭据只从 DPAPI 加密文件读取，不进日志、不进源码。
 #[tauri::command]
 #[cfg(desktop)]
-fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String> {
+async fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String> {
+    // 防止网页脚本用超大文本把翻译线程/额度耗尽
+    if texts.len() > 200 || texts.iter().map(|s| s.len()).sum::<usize>() > 200_000 {
+        return Err("翻译内容过多（最多 200 段 / 20 万字符）".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || translate_text_blocking(&texts, &to))
+        .await
+        .map_err(|e| format!("翻译任务失败: {}", e))?
+}
+
+#[cfg(desktop)]
+fn translate_text_blocking(texts: &[String], to: &str) -> Result<Vec<String>, String> {
     if texts.is_empty() {
         return Ok(Vec::new());
     }
     debug_log(&format!("translate_text: 段落={} 目标={}", texts.len(), to));
     let cred = load_translate_credentials();
     if !cred.azure_key.is_empty() {
-        match translate_via_azure(&texts, &to, &cred) {
+        match translate_via_azure(texts, &to, &cred) {
             Ok(out) => {
                 debug_log(&format!("translate_text: Azure 通道成功 段落={}", texts.len()));
                 return Ok(out);
@@ -3774,7 +3797,7 @@ fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String>
         }
     }
     if !cred.baidu_appid.is_empty() {
-        match translate_via_baidu(&texts, &to, &cred) {
+        match translate_via_baidu(texts, &to, &cred) {
             Ok(out) => {
                 debug_log(&format!("translate_text: 百度通道成功 段落={}", texts.len()));
                 return Ok(out);
@@ -3782,21 +3805,21 @@ fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String>
             Err(e) => debug_log(&format!("translate_text: 百度通道失败 {} → 降级 MyMemory", e)),
         }
     }
-    match translate_via_mymemory(&texts, &to) {
+    match translate_via_mymemory(texts, &to) {
         Ok(out) => {
             debug_log(&format!("translate_text: MyMemory 通道成功 段落={}", texts.len()));
             return Ok(out);
         }
         Err(e) => debug_log(&format!("translate_text: MyMemory 通道失败 {} → 降级 B站", e)),
     }
-    match translate_via_bilibili(&texts, &to) {
+    match translate_via_bilibili(texts, &to) {
         Ok(out) => {
             debug_log(&format!("translate_text: B站通道成功 段落={}", texts.len()));
             return Ok(out);
         }
         Err(e) => debug_log(&format!("translate_text: B站通道失败 {} → 降级 Google", e)),
     }
-    translate_via_google(&texts, &to).map_err(|e| {
+    translate_via_google(texts, &to).map_err(|e| {
         debug_log(&format!("translate_text: 全部通道失败 {}", e));
         format!("翻译服务暂不可用：{}", e)
     })
@@ -4228,7 +4251,7 @@ fn pw_match(host: String) -> Vec<PwEntry> {
 }
 
 /// 调用方是否为浏览器内部页（trawl://）。内部页属于本机 UI，可查看密码；
-/// 远程网页必须先经 pw_request_fill 的本机弹窗确认，且只能取一条。
+/// 远程网页不能直接调用 pw_reveal（权限已收回），只能由 pw_autofill 在后端校验站点后填入。
 fn is_internal_caller(app: &AppHandle, webview: &Webview) -> bool {
     let label = webview.label().to_string();
     let st = app.state::<AppState>();
@@ -4273,40 +4296,78 @@ fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &st
     rx.recv_timeout(Duration::from_secs(30)).unwrap_or(false)
 }
 
-/// 远程网页请求填入密码：用户在页面内点击账号即视为确认，直接放行这一条。
-/// 不弹原生对话框（Windows 上会死锁），一次性令牌 30 秒内有效、用完即焚。
+/// 取当前 webview 已提交的页面 host（用 label 对应的 tab.url，且只信任 http(s)）。
+fn caller_host(app: &AppHandle, webview: &Webview) -> Option<String> {
+    let label = webview.label();
+    let st = app.state::<AppState>();
+    let url = st.tabs.lock().unwrap_or_else(|e| e.into_inner())
+        .iter().find(|t| t.id == label).map(|t| t.url.clone())?;
+    let u = tauri::Url::parse(&url).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" { return None; }
+    u.host_str().map(|h| h.to_lowercase())
+}
+
+/// 站点匹配：凭据 site 的 host 与调用方 host 相同 / 互为子域。
+fn site_matches(credential_site: &str, host: &str) -> bool {
+    let ch = pw_host_of(credential_site).to_lowercase();
+    !ch.is_empty() && (ch == host || ch.ends_with(&format!(".{}", host)) || host.ends_with(&format!(".{}", ch)))
+}
+
+/// 后端直接把密码填入页面输入框：明文只在 Rust→webview.eval 之间传递，
+/// 网页脚本拿不到 pw_reveal 权限，无法自行拖库。调用方 host 必须与凭据站点匹配。
 #[tauri::command]
 #[cfg(desktop)]
-fn pw_request_fill(
+fn pw_autofill(
+    webview: Webview,
     app: AppHandle,
     id: String,
-    _site: String,
-    _username: String,
+    site: String,
+    username: String,
+    user_key: String,
+    pw_key: String,
 ) -> Result<bool, String> {
-    if !load_pw_records().iter().any(|r| r.id == id) {
-        return Err("密码条目不存在".to_string());
+    let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
+    if !site_matches(&site, &host) {
+        return Err("凭据与当前站点不匹配".to_string());
     }
-    let st = app.state::<AppState>();
-    *st.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
-    *st.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+    let rec = load_pw_records().into_iter().find(|r| r.id == id)
+        .ok_or_else(|| "密码条目不存在".to_string())?;
+    if !site_matches(&rec.site, &host) {
+        return Err("凭据与当前站点不匹配".to_string());
+    }
+    let plain = pw_unprotect(&rec.id, &rec.blob)?;
+    let json_user = serde_json::to_string(&username).unwrap_or_else(|_| "\"\"".to_string());
+    let json_pw = serde_json::to_string(&plain).unwrap_or_else(|_| "\"\"".to_string());
+    let user_key = serde_json::to_string(&user_key).unwrap_or_else(|_| "\"\"".to_string());
+    let pw_key = serde_json::to_string(&pw_key).unwrap_or_else(|_| "\"\"".to_string());
+    let js = format!(
+        "(function(){{var set=Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set;function put(k,v){{var e=document.querySelector('[data-trawl-fill=\"'+k+'\"]');if(e&&set){{set.call(e,v);e.removeAttribute('data-trawl-fill');}}}}put({},{ });put({},{ });}})()",
+        user_key, json_user, pw_key, json_pw
+    );
+    webview.eval(&js).map_err(|e| format!("填入失败: {}", e))?;
     Ok(true)
 }
 
-/// 远程网页请求保存密码：页面内已显示保存栏并点击「保存」，视为用户确认，直接写库。
+/// 远程网页请求保存密码：site 必须是调用方当前页面 host，防止给任意站点种凭据。
 #[tauri::command]
 #[cfg(desktop)]
 fn pw_request_save(
-    _app: AppHandle,
+    webview: Webview,
+    app: AppHandle,
     site: String,
     username: String,
     password: String,
     note: Option<String>,
 ) -> Result<bool, String> {
+    let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
+    if !site_matches(&site, &host) {
+        return Err("站点不匹配，拒绝保存".to_string());
+    }
     pw_add(site, username, password, note)?;
     Ok(true)
 }
 
-/// 单条取明文密码。内部页可直接取；远程网页必须持有 pw_request_fill 发放的一次性令牌。
+/// 单条取明文密码。仅供内部页（trawl://）使用；远程页无此命令权限。
 #[tauri::command]
 fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, String> {
     if !is_internal_caller(&app, &webview) {
@@ -5614,51 +5675,81 @@ fn install_update_inner(app: &AppHandle, path: &str, kind: &str) -> bool {
 #[cfg(desktop)]
 fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
     if info.asset_url.is_empty() { return; }
+    // 去重：同一更新包已在下载/已完成时不重复创建任务
+    {
+        let st = app.state::<AppState>();
+        let list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
+        if list.iter().any(|d| d.url == info.asset_url && (d.state == "started" || d.state == "paused" || d.state == "done")) {
+            return;
+        }
+    }
     let dest = std::env::temp_dir().join(&info.asset_name);
+    let id = gen_id("upd");
+    let dest_s = dest.display().to_string();
+    let cancel = std::sync::Arc::new(AtomicBool::new(false));
+    {
+        let st = app.state::<AppState>();
+        st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), cancel.clone());
+        st.downloads.lock().unwrap_or_else(|e| e.into_inner()).push(DownloadInfo {
+            url: info.asset_url.clone(), state: "started".into(), path: dest_s.clone(),
+            received: 0, total: info.asset_size, ts: now_ts(), id: id.clone(), error: String::new(),
+        });
+    }
+    push_state(&app);
+
+    // 统一失败收口：标 failed + 回收令牌 + 可见反馈，避免僵尸"进行中"
+    let fail_id = id.clone();
+    let fail_dest = dest.clone();
+    let fail_name = info.asset_name.clone();
+    let fail = move |app: &AppHandle, reason: &str| {
+        let _ = std::fs::remove_file(&fail_dest);
+        {
+            let st = app.state::<AppState>();
+            if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == fail_id) {
+                d.state = "failed".into(); d.error = reason.to_string(); d.received = 0; d.total = 0; d.ts = now_ts();
+            }
+            st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&fail_id);
+        }
+        debug_log(&format!("更新包下载失败 id={} 原因={}", fail_id, reason));
+        let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "failed", "name": fail_name, "reason": reason }));
+        *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        push_state(app);
+    };
+
     std::thread::spawn(move || {
+        // 只设连接超时，不设总超时：安装包几十~几百 MB，60s 总超时必然中途失败
         let client = match reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs(60))
+            .connect_timeout(std::time::Duration::from_secs(15))
             .user_agent("trawl-browser")
             .build() {
             Ok(c) => c,
-            Err(_) => return,
+            Err(_) => { fail(&app, "网络错误"); return; }
         };
         let mut resp = match client.get(&info.asset_url).send() {
             Ok(r) if r.status().is_success() => r,
-            Ok(r) => {
-                debug_log(&format!("更新包下载失败 status={}", r.status().as_u16()));
-                return;
-            }
-            Err(e) => {
-                debug_log(&format!("更新包下载失败: {}", e));
-                return;
-            }
+            Ok(r) => { fail(&app, &format!("HTTP {}", r.status().as_u16())); return; }
+            Err(e) => { fail(&app, if e.is_timeout() { "超时" } else { "连接失败" }); return; }
         };
         let total = resp.content_length().unwrap_or(info.asset_size);
-        let id = gen_id("upd");
-        let dest_s = dest.display().to_string();
-        {
-            let st = app.state::<AppState>();
-            st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), std::sync::Arc::new(AtomicBool::new(false)));
-            st.downloads.lock().unwrap_or_else(|e| e.into_inner()).push(DownloadInfo {
-                url: info.asset_url.clone(), state: "started".into(), path: dest_s.clone(),
-                received: 0, total, ts: now_ts(), id: id.clone(), error: String::new(),
-            });
+        if let Some(d) = app.state::<AppState>().downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
+            d.total = total;
         }
         push_state(&app);
+
         use std::io::{Read, Write};
         let mut file = match std::fs::File::create(&dest) {
             Ok(f) => f,
-            Err(e) => { debug_log(&format!("更新包写盘失败: {}", e)); return; }
+            Err(_) => { fail(&app, "写盘失败"); return; }
         };
         let mut received: u64 = 0;
         let mut last = std::time::Instant::now();
         let mut buf = vec![0u8; 128 * 1024];
         loop {
+            if cancel.load(Ordering::Relaxed) { fail(&app, "已取消"); return; }
             match resp.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    if let Err(e) = file.write_all(&buf[..n]) { debug_log(&format!("更新包写盘失败: {}", e)); return; }
+                    if let Err(_) = file.write_all(&buf[..n]) { fail(&app, "写盘失败"); return; }
                     received += n as u64;
                     if last.elapsed().as_millis() >= 300 {
                         if let Some(d) = app.state::<AppState>().downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
@@ -5668,10 +5759,12 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
                         last = std::time::Instant::now();
                     }
                 }
-                Err(e) => { debug_log(&format!("更新包读取失败: {}", e)); return; }
+                Err(e) => { fail(&app, if e.kind() == std::io::ErrorKind::TimedOut { "超时" } else { "读取失败" }); return; }
             }
         }
         let _ = file.flush();
+        // 完成度校验：服务器给了长度但没下够，视为失败，不给"安装"按钮
+        if total > 0 && received < total { fail(&app, "内容不完整"); return; }
         {
             let st = app.state::<AppState>();
             st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
@@ -5680,8 +5773,11 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
                 d.state = "done".into(); d.received = received; d.total = total; d.ts = now_ts();
             }
         }
-        push_state(&app);
         let _ = app.emit_to(CHROME_LABEL, "update-downloaded", serde_json::json!({ "path": dest_s, "name": info.asset_name, "kind": info.installer_kind }));
+        let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "done", "name": info.asset_name, "id": id }));
+        notify_download(&app, "更新已下载", &info.asset_name);
+        *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        push_state(&app);
         if ask_native(&app, "更新已下载", &format!("{} 已下载完成。\n安装程序可能需要管理员权限。\n\n现在安装吗？", info.asset_name), "立即安装", "稍后安装") {
             install_update_inner(&app, &dest_s, &info.installer_kind);
         }
@@ -6793,7 +6889,7 @@ fn desktop_run() {
             pw_list,
             pw_match,
             pw_reveal,
-            pw_request_fill,
+            pw_autofill,
             pw_request_save,
             pw_check,
             pw_confirm_insecure,

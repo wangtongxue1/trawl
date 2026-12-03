@@ -663,6 +663,12 @@
           "markdownDescription": "Enables the pw_add command without any pre-configured scope."
         },
         {
+          "description": "Enables the pw_autofill command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-autofill",
+          "markdownDescription": "Enables the pw_autofill command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pw_check command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pw-check",
@@ -1429,6 +1435,12 @@
           "type": "string",
           "const": "deny-pw-add",
           "markdownDescription": "Denies the pw_add command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pw_autofill command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-autofill",
+          "markdownDescription": "Denies the pw_autofill command without any pre-configured scope."
         },
         {
           "description": "Denies the pw_check command without any pre-configured scope.",

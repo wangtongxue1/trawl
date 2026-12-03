@@ -1260,6 +1260,8 @@ function chromeToast(msg) {
 }
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
 // 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
+// 后端下载开始时自动弹出下载面板（下载提示入口）
+listen('open-downloads', () => openDownloads());
 listen('download-toast', (ev) => {
   const p = ev.payload || {};
   const name = p.name || '文件';

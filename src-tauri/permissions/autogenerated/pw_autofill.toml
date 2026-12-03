@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pw-autofill"
+description = "Enables the pw_autofill command without any pre-configured scope."
+commands.allow = ["pw_autofill"]
+
+[[permission]]
+identifier = "deny-pw-autofill"
+description = "Denies the pw_autofill command without any pre-configured scope."
+commands.deny = ["pw_autofill"]

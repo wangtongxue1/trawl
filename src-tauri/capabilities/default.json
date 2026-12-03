@@ -87,7 +87,7 @@
     "allow-pw-list",
     "allow-pw-match",
     "allow-pw-reveal",
-    "allow-pw-request-fill",
+    "allow-pw-autofill",
     "allow-pw-request-save",
     "allow-pw-update",
     "allow-remove-bookmark",

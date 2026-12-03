@@ -4251,15 +4251,26 @@ fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &st
     let (title, message) = (title.to_string(), message.to_string());
     let (ok, cancel) = (ok.to_string(), cancel.to_string());
     std::thread::spawn(move || {
+        // Windows 原生对话框依赖 COM，线程必须是 STA；否则 blocking_show 会卡死整个 UI。
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
+            unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
+        }
         let yes = app
             .dialog()
             .message(message)
             .title(title)
             .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
             .blocking_show();
+        #[cfg(windows)]
+        {
+            use windows::Win32::System::Com::CoUninitialize;
+            unsafe { CoUninitialize(); }
+        }
         let _ = tx.send(yes);
     });
-    rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false)
+    rx.recv_timeout(Duration::from_secs(30)).unwrap_or(false)
 }
 
 /// 远程网页请求填入密码：只弹本机确认框，不返回明文。

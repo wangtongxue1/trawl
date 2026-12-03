@@ -931,7 +931,7 @@ kbd {
           <img class="about-logo" src="logo/trawl-icon.svg" alt="">
           <div>
             <h2>Trawl 元搜浏览器 <span class="badge" id="about-ver">—</span></h2>
-            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br>Trawl 取意「拖网」——一次输入，直达结果。</p>
+            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br></p>
           </div>
         </div>
         <div class="row">
@@ -1047,12 +1047,13 @@ function withDefaults(raw) {
   const s = Object.assign({}, DEFAULTS, raw || {});
   if (!s.engines || !s.engines.length) {
     s.engines = [
-      { name: 'Bing', template: 'https://www.bing.com/search?q={query}' },
-      { name: '搜狗搜索', template: 'https://www.sogou.com/web?query={query}' },
-      { name: '百度', template: 'https://www.baidu.com/s?wd={query}' },
-      { name: 'Google', template: 'https://www.google.com/search?q={query}' },
+      { name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' },
+  { name: '百度', template: 'https://www.baidu.com/s?wd={query}' },
+  { name: 'Bing', template: 'https://www.bing.com/search?q={query}' },
+  { name: '搜狗搜索', template: 'https://www.sogou.com/web?query={query}' },
+  { name: 'Google', template: 'https://www.google.com/search?q={query}' },
     ];
-    s.defaultEngine = s.defaultEngine || 'Bing';
+    s.defaultEngine = s.defaultEngine || '元宝搜索';
   }
   return s;
 }

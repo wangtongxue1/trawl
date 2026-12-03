@@ -597,6 +597,8 @@ button { font-family: inherit; }
   transition: opacity .18s ease, transform .18s ease; z-index: 500;
 }
 #chrome-toast.on { opacity: .96; transform: translate(-50%, 0); }
+/* 下载提示：允许点击打开下载面板 */
+#chrome-toast.dl-toast { pointer-events: auto; cursor: pointer; }
 
 /* 无障碍：键盘焦点可见 */
 :focus-visible { outline: 2px solid var(--accent-deep, #0b8f66); outline-offset: 1px; }

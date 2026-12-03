@@ -17,8 +17,7 @@
   ],
   "platforms": [
     "macOS",
-    "windows",
-    "linux"
+    "windows"
   ],
   "permissions": [
     "allow-page-pressed",

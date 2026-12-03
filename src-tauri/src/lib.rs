@@ -1,4 +1,4 @@
-//! Trawl 元搜浏览器 —— 应用逻辑库（桌面 bin 与 Android/iOS lib 共用）
+//! Trawl 元搜浏览器 —— 应用逻辑库（Windows / macOS 桌面）
 //! 架构：主窗口（纯窗口，无 UI）+ "ui" webview（标签条/工具栏）+ 每个标签页一个远程 webview
 //! 默认主页与搜索：元宝搜索 https://so.qq.com
 
@@ -65,7 +65,7 @@ struct Tab {
 #[derive(Clone, Serialize, Deserialize)]
 struct DownloadInfo {
     url: String,
-    /// started | done | failed
+    /// started | paused | done | failed
     state: String,
     path: String,
     /// 已下载字节数（后端接管下载后实时更新）
@@ -256,12 +256,13 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             engines: vec![
+                SearchEngine { name: "元宝搜索".into(), template: "https://so.qq.com/isearch?query={query}".into() },
                 SearchEngine { name: "Bing".into(), template: "https://www.bing.com/search?q={query}".into() },
                 SearchEngine { name: "搜狗搜索".into(), template: "https://www.sogou.com/web?query={query}".into() },
                 SearchEngine { name: "百度".into(), template: "https://www.baidu.com/s?wd={query}".into() },
                 SearchEngine { name: "Google".into(), template: "https://www.google.com/search?q={query}".into() },
             ],
-            default_engine: "Bing".into(),
+            default_engine: "元宝搜索".into(),
             theme: "light".into(),
             accent: "green".into(),
             newtab: "internal".into(),
@@ -450,6 +451,9 @@ struct SavedState {
     #[serde(default)]
     folders: Vec<SavedFolder>,
     active_tab_index: Option<usize>,
+    /// 下载历史（重启后保留已完成/失败记录；进行中的恢复为已中断）
+    #[serde(default)]
+    downloads: Vec<DownloadInfo>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -497,12 +501,10 @@ struct AppState {
     /// 已显示/已隐藏的 webview 重复调用 show()/hide()——WebView2 子 webview
     /// 的高频 hide/show 会触发重绘与焦点抖动，表现为黑屏 + 鼠标卡顿。
     visible_webviews: Mutex<std::collections::HashSet<String>>,
-    /// 移动端：打开的标签元信息（url/title），页面状态不保留（单 webview 架构）
-    mob_tabs: Mutex<Vec<MobTab>>,
-    /// 移动端：当前激活标签 id
-    mob_active: Mutex<Option<String>>,
     /// 下载取消令牌：下载 id -> 取消标志。download_cancel 置位，下载线程在读取循环里轮询退出
     cancel_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
+    /// 下载暂停令牌：id -> 暂停标志。置位后下载线程在读取循环里挂起，不关闭连接。
+    pause_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
     /// 最近关闭的普通标签 (url, title)，最多 20 条，供「重新打开已关闭标签」弹栈使用
     closed_tabs: Mutex<Vec<(String, String)>>,
     /// 最近一次本机身份验证通过的时间戳（秒）。仅用于远程网页取明文的一次性确认窗口。
@@ -537,9 +539,8 @@ impl Default for AppState {
             ready_webviews: Mutex::new(std::collections::HashSet::new()),
             webview_lru: Mutex::new(Vec::new()),
             visible_webviews: Mutex::new(std::collections::HashSet::new()),
-            mob_tabs: Mutex::new(Vec::new()),
-            mob_active: Mutex::new(None),
             cancel_tokens: Mutex::new(HashMap::new()),
+            pause_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
             pw_verified_at: Mutex::new(0),
             pw_pending_id: Mutex::new(None),
@@ -565,41 +566,16 @@ fn now_ts() -> u64 {
 }
 
 fn data_root() -> PathBuf {
-    // 移动端：setup 时把应用私有目录写进 MOB_DATA_ROOT（USERPROFILE 在 Android 不存在）
-    #[cfg(mobile)]
-    if let Some(p) = MOB_DATA_ROOT.get() {
-        let _ = std::fs::create_dir_all(p);
-        return p.clone();
-    }
     // Windows：%USERPROFILE%\AppData\LocalLow\Trawl（沿用历史位置）
     // macOS：~/Library/Application Support/Trawl
-    // Linux：~/.local/share/Trawl（遵循 XDG）
-    #[cfg(desktop)]
-    let base = {
-        #[cfg(windows)]
-        {
-            std::env::var("USERPROFILE")
-                .map(|h| PathBuf::from(h).join("AppData").join("LocalLow").join("Trawl"))
-                .unwrap_or_else(|_| std::env::temp_dir().join("com.trawl.browser"))
-        }
-        #[cfg(not(windows))]
-        {
-            let home = std::env::var("HOME").unwrap_or_default();
-            if home.is_empty() {
-                std::env::temp_dir().join("com.trawl.browser")
-            } else if cfg!(target_os = "macos") {
-                PathBuf::from(&home).join("Library").join("Application Support").join("Trawl")
-            } else {
-                // XDG_DATA_HOME 未设置时按默认 ~/.local/share
-                match std::env::var("XDG_DATA_HOME") {
-                    Ok(d) if !d.is_empty() => PathBuf::from(d).join("Trawl"),
-                    _ => PathBuf::from(&home).join(".local").join("share").join("Trawl"),
-                }
-            }
-        }
-    };
-    #[cfg(mobile)]
-    let base = std::env::temp_dir().join("com.trawl.browser");
+    #[cfg(windows)]
+    let base = std::env::var("USERPROFILE")
+        .map(|h| PathBuf::from(h).join("AppData").join("LocalLow").join("Trawl"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("com.trawl.browser"));
+    #[cfg(target_os = "macos")]
+    let base = std::env::var("HOME")
+        .map(|h| PathBuf::from(h).join("Library").join("Application Support").join("Trawl"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("com.trawl.browser"));
     let _ = std::fs::create_dir_all(&base);
     base
 }
@@ -613,7 +589,7 @@ fn webview_data_dir() -> PathBuf {
 /// --renderer-process-limit，可能随时失效/导致崩溃）。内存治理改用生命周期策略。
 
 fn tauri_origin() -> &'static str {
-    if cfg!(any(windows, target_os = "android")) {
+    if cfg!(windows) {
         "http://tauri.localhost/"
     } else {
         "tauri://localhost/"
@@ -675,10 +651,10 @@ fn resolve_input(input: &str, settings: &Settings) -> String {
     let q = encode_query(s);
     // 兜底：引擎列表被外部改空 / 模板被清空时不能崩，落到元宝搜索
     let Some(engine) = engine else {
-        return format!("https://www.bing.com/search?q={}", q);
+        return format!("https://so.qq.com/isearch?query={}", q);
     };
     if engine.template.is_empty() {
-        return format!("https://www.bing.com/search?q={}", q);
+        return format!("https://so.qq.com/isearch?query={}", q);
     }
     if engine.template.contains("{query}") {
         engine.template.replace("{query}", &q)
@@ -816,6 +792,18 @@ fn push_state(_app: &AppHandle) {
     }
 }
 
+/// 系统通知：下载完成/失败时提醒（失败不影响主流程）
+#[cfg(desktop)]
+fn notify_download(app: &AppHandle, title: &str, body: &str) {
+    use tauri_plugin_notification::NotificationExt;
+    let _ = app
+        .notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show();
+}
+
 // ==================== 后端接管下载 ====================
 
 /// 目标路径若已存在则生成 "名字 (1).ext" 风格的新路径
@@ -850,21 +838,24 @@ fn unique_download_path(dest: &std::path::Path) -> std::path::PathBuf {
 
 /// 后端线程下载：实时更新 DownloadInfo 并推送进度（裸 GET，不附加 Cookie/Referer）
 #[cfg(desktop)]
-fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
+fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_from: u64) {
     std::thread::spawn(move || {
-        let dest = unique_download_path(&dest);
+        // 续传时沿用原文件（不生成 (1) 副本）；新下载才去重
+        let dest = if resume_from > 0 && dest.exists() { dest.clone() } else { unique_download_path(&dest) };
         // 每个任务独立 id 与取消令牌：进度/失败都按 id 定位，同 URL 并发互不覆盖
         let id = gen_id("dl");
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let pause = std::sync::Arc::new(AtomicBool::new(false));
         {
             let st = app.state::<AppState>();
             st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), cancel.clone());
+            st.pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), pause.clone());
             let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
             list.push(DownloadInfo {
                 url: url.clone(),
                 state: "started".into(),
                 path: dest.display().to_string(),
-                received: 0,
+                received: resume_from,
                 total: 0,
                 ts: now_ts(),
                 id: id.clone(),
@@ -903,8 +894,15 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
                     d.ts = now_ts();
                 }
                 st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                st.pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             }
             debug_log(&format!("下载失败 url={} id={} 原因={}", safe_url(&url), id, reason));
+            if reason != "已取消" {
+                let name = path.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
+                notify_download(app, "下载失败", &format!("{}：{}", name, reason));
+                let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "failed", "name": name, "reason": reason }));
+            }
+            *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
             push_state(app);
         };
 
@@ -940,6 +938,9 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
             (header, page_url)
         };
         let mut req = client.get(&url);
+        if resume_from > 0 {
+            req = req.header("Range", format!("bytes={}-", resume_from));
+        }
         if !cookie_header.is_empty() {
             req = req.header("Cookie", cookie_header);
         }
@@ -949,7 +950,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
             }
         }
         let mut resp = match req.send() {
-            Ok(r) if r.status().is_success() => r,
+            Ok(r) if r.status().is_success() || r.status().as_u16() == 206 => r,
             Ok(r) => {
                 let status = r.status().as_u16();
                 let reason = match status {
@@ -969,19 +970,41 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
                 return fail(&app, reason, &dest);
             }
         };
-        let total = resp.content_length().unwrap_or(0);
-        mark(&app, "started", 0, total, &dest);
+        let partial = resp.status().as_u16() == 206;
+        let chunk_len = resp.content_length().unwrap_or(0);
+        // 部分内容时 total 要加上已下载部分；服务器忽略 Range（200）时从头开始
+        let (total, received_init) = if partial {
+            (resume_from.saturating_add(chunk_len), resume_from)
+        } else {
+            (chunk_len, 0)
+        };
+        mark(&app, "started", received_init, total, &dest);
+        let dl_name = dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
+        let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "started", "name": dl_name, "id": id }));
         push_state(&app);
 
-        let mut file = match std::fs::File::create(&dest) {
-            Ok(f) => f,
-            Err(e) => {
-                debug_log(&format!("下载失败 url={} id={} 阶段=File::create code={} 原因=写盘失败", safe_url(&url), id, e.raw_os_error().unwrap_or(-1)));
-                return fail(&app, "写盘失败", &dest);
+        let mut file = if partial {
+            use std::io::Seek;
+            match std::fs::OpenOptions::new().write(true).open(&dest)
+                .and_then(|mut f| { f.seek(std::io::SeekFrom::Start(received_init)).map(|_| f) })
+            {
+                Ok(f) => f,
+                Err(e) => {
+                    debug_log(&format!("下载失败 url={} id={} 阶段=续传打开 code={} 原因=写盘失败", safe_url(&url), id, e.raw_os_error().unwrap_or(-1)));
+                    return fail(&app, "写盘失败", &dest);
+                }
+            }
+        } else {
+            match std::fs::File::create(&dest) {
+                Ok(f) => f,
+                Err(e) => {
+                    debug_log(&format!("下载失败 url={} id={} 阶段=File::create code={} 原因=写盘失败", safe_url(&url), id, e.raw_os_error().unwrap_or(-1)));
+                    return fail(&app, "写盘失败", &dest);
+                }
             }
         };
         use std::io::{Read, Write};
-        let mut received: u64 = 0;
+        let mut received: u64 = received_init;
         let mut last_emit = std::time::Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -989,6 +1012,11 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
             if cancel.load(Ordering::Relaxed) {
                 debug_log(&format!("下载已取消 url={} id={}", safe_url(&url), id));
                 return fail(&app, "已取消", &dest);
+            }
+            // 暂停：挂起线程但不关闭连接、不删文件，恢复后从当前字节继续（天然断点续传）
+            if pause.load(Ordering::Relaxed) {
+                std::thread::sleep(std::time::Duration::from_millis(120));
+                continue;
             }
             match resp.read(&mut buf) {
                 Ok(0) => break,
@@ -1016,10 +1044,15 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         if total == 0 || received >= total {
             mark(&app, "done", received, total, &dest);
             app.state::<AppState>().cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            app.state::<AppState>().pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         } else {
             debug_log(&format!("下载失败 url={} id={} 阶段=length total={} received={} 原因=内容不完整", safe_url(&url), id, total, received));
             return fail(&app, "内容不完整", &dest);
         }
+        let name = dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
+        notify_download(&app, "下载完成", &name);
+        let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "done", "name": name, "id": id }));
+        *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
         push_state(&app);
     });
 }
@@ -1454,7 +1487,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
             DownloadEvent::Requested { url, destination } => {
                 // 记录创建与 id 生成统一放到 spawn_download：进度按 id 定位，
                 // 同 URL 并发下载互不覆盖（不再按 url 反查/去重）。
-                spawn_download(app_dl.clone(), url.to_string(), destination.clone());
+                spawn_download(app_dl.clone(), url.to_string(), destination.clone(), 0);
                 push_state(&app_dl);
                 false
             }
@@ -3045,10 +3078,6 @@ fn set_autostart(app: AppHandle, enable: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
-    #[cfg(not(any(windows, target_os = "macos")))]
-    if enable {
-        return Err("当前系统暂不支持开机自启，请在系统设置中手动添加".to_string());
-    }
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var("HOME").map_err(|_| "找不到 HOME".to_string())?;
@@ -3835,10 +3864,6 @@ fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Res
                         PathBuf::from(&home).join("Library/Application Support/Microsoft Edge")
                     }
                 }
-                #[cfg(not(any(windows, target_os = "macos")))]
-                {
-                    return Err("当前系统暂不支持自动导入，请导出 HTML 书签后选择文件导入".to_string());
-                }
             };
             let mut found = Vec::new();
             // 遍历 Default 和 Profile N
@@ -4107,8 +4132,7 @@ fn dpapi_unprotect(hex: &str) -> Result<String, String> {
     Ok(plain)
 }
 
-/// 密码存储的平台抽象：Windows=DPAPI 密文；macOS=系统钥匙串（blob 仅存占位标记）；
-/// 其它平台（Android/Linux）=不支持，安全降级为空。
+/// 密码存储的平台抽象：Windows=DPAPI 密文；macOS=系统钥匙串（blob 仅存占位标记）。
 #[cfg(target_os = "macos")]
 const PW_KEYCHAIN_SERVICE: &str = "com.trawl.browser.passwords";
 
@@ -4123,11 +4147,6 @@ fn pw_protect(id: &str, plain: &str) -> Result<String, String> {
         .map_err(|e| format!("钥匙串保存失败: {}", e))?;
     Ok("keychain".into())
 }
-#[cfg(not(any(windows, target_os = "macos")))]
-fn pw_protect(_id: &str, _plain: &str) -> Result<String, String> {
-    Err("此平台暂不支持密码管理".into())
-}
-
 /// 解密密码。macOS 从钥匙串按 id 读取（blob 是占位标记）。
 #[cfg(windows)]
 fn pw_unprotect(_id: &str, blob: &str) -> Result<String, String> {
@@ -4139,11 +4158,6 @@ fn pw_unprotect(id: &str, _blob: &str) -> Result<String, String> {
         .map_err(|e| format!("钥匙串读取失败: {}", e))?;
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
-#[cfg(not(any(windows, target_os = "macos")))]
-fn pw_unprotect(_id: &str, _blob: &str) -> Result<String, String> {
-    Ok(String::new())
-}
-
 /// 删除密码（macOS 需要同步删除钥匙串条目）。
 #[cfg(windows)]
 fn pw_delete(_id: &str) {}
@@ -4151,9 +4165,6 @@ fn pw_delete(_id: &str) {}
 fn pw_delete(id: &str) {
     let _ = security_framework::passwords::delete_generic_password(PW_KEYCHAIN_SERVICE, id);
 }
-#[cfg(not(any(windows, target_os = "macos")))]
-fn pw_delete(_id: &str) {}
-
 fn load_pw_records() -> Vec<PwRecord> {
     load_json_list::<PwRecord>(PASSWORDS_FILE).unwrap_or_default()
 }
@@ -4478,10 +4489,6 @@ async fn verify_user_consent(app: AppHandle) -> String {
                 Err(_) => "denied".to_string(),
             }
         }
-        #[cfg(not(any(windows, target_os = "macos")))]
-        {
-            "not_available".to_string()
-        }
     });
     let result = res.await.unwrap_or_else(|_| String::from("denied"));
     // 验证通过时写入时间戳：pw_reveal / pw_check 据此判断能否返回明文（安全边界后端化）
@@ -4657,12 +4664,16 @@ fn save_state(app: &AppHandle) {
         guard.iter().position(|t| Some(&t.id) == active.as_ref())
     };
 
+    let downloads: Vec<DownloadInfo> = {
+        state.downloads.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    };
     let saved = SavedState {
         workspaces,
         active_workspace,
         tabs,
         folders,
         active_tab_index,
+        downloads,
     };
     let file = data_root().join(STATE_FILE);
     if let Ok(json) = serde_json::to_string(&saved) {
@@ -4692,11 +4703,9 @@ fn load_settings() -> Settings {
     for e in &mut settings.engines {
         if e.name == "必应" { e.name = "Bing".into(); }
         if e.name == "谷歌" { e.name = "Google".into(); }
-        // 元宝搜索（so.qq.com）是纯 SPA：?query=、/s?w= 等任何 URL 参数都被忽略，
-        // 无法直达结果页。统一切换为搜狗搜索（同属腾讯，URL 直出搜索结果）。
-        if e.template.contains("so.qq.com") {
-            e.name = "搜狗搜索".into();
-            e.template = "https://www.sogou.com/web?query={query}".into();
+        // 元宝搜索已提供可用直达 URL：把旧模板升级为 /isearch?query={query}，保留元宝搜索。
+        if e.template.contains("so.qq.com") && !e.template.contains("/isearch") {
+            e.template = "https://so.qq.com/isearch?query={query}".into();
             recovered = true;
         }
     }
@@ -4711,7 +4720,6 @@ fn load_settings() -> Settings {
         recovered = true;
     }
     if settings.default_engine == "必应" { settings.default_engine = "Bing".into(); }
-    if settings.default_engine == "元宝搜索" { settings.default_engine = "Bing".into(); recovered = true; }
     if settings.default_engine == "谷歌" { settings.default_engine = "Google".into(); }
     if !settings.engines.iter().any(|e| e.name == settings.default_engine) {
         settings.default_engine = settings.engines[0].name.clone();
@@ -4757,6 +4765,20 @@ fn restore_state(app: &AppHandle) {
             return;
         }
     };
+    // 恢复下载历史：进行中/已暂停的任务在上次退出时必然已中断，标记为 failed 并保留已下载字节，
+    // 用户可在面板里点「重试」继续（后续接 Range 断点续传）。
+    {
+        let mut restored = saved.downloads.clone();
+        for d in &mut restored {
+            if d.state == "started" || d.state == "paused" {
+                d.state = "failed".into();
+                d.error = "已中断，可重试继续".into();
+            }
+        }
+        if !restored.is_empty() {
+            *state.downloads.lock().unwrap_or_else(|e| e.into_inner()) = restored;
+        }
+    }
     if saved.workspaces.is_empty() {
         return;
     }
@@ -5532,8 +5554,6 @@ fn check_update_impl() -> UpdateInfo {
         };
         #[cfg(target_os = "macos")]
         let kind = if n.ends_with(".dmg") { Some("dmg") } else { None };
-        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-        let kind: Option<&str> = None;
         if let Some(k) = kind {
             let rank = |x: &str| match x { "nsis" => 3, "msi" => 2, "portable" => 1, _ => 0 };
             if picked.map_or(true, |(_, pk)| rank(k) > rank(pk)) {
@@ -5731,8 +5751,7 @@ fn open_external(app: AppHandle, url: String) {
     }
     #[cfg(not(windows))]
     {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(&url).spawn();
+        let _ = std::process::Command::new("open").arg(&url).spawn();
     }
 }
 
@@ -5970,7 +5989,7 @@ fn get_downloads(state: State<'_, AppState>) -> Vec<DownloadInfo> {
 #[tauri::command]
 fn clear_downloads(app: AppHandle) {
     let state = app.state::<AppState>();
-    state.downloads.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d.state == "started");
+    state.downloads.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d.state == "started" || d.state == "paused");
     push_state(&app);
 }
 
@@ -5981,7 +6000,7 @@ fn delete_download(app: AppHandle, id: String) -> bool {
     let st = app.state::<AppState>();
     let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
     let before = list.len();
-    list.retain(|d| d.id != id || d.state == "started");
+    list.retain(|d| d.id != id || d.state == "started" || d.state == "paused");
     let changed = list.len() != before;
     drop(list);
     if changed { push_state(&app); }
@@ -6006,27 +6025,66 @@ fn download_cancel(app: AppHandle, id: String) -> bool {
     found
 }
 
+/// 暂停下载：置暂停令牌，下载线程挂起但保留连接与半成品文件。
+#[tauri::command]
+#[cfg(desktop)]
+fn download_pause(app: AppHandle, id: String) -> bool {
+    let st = app.state::<AppState>();
+    let tokens = st.pause_tokens.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(flag) = tokens.get(&id) else { return false; };
+    flag.store(true, Ordering::Relaxed);
+    if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
+        d.state = "paused".into();
+    }
+    push_state(&app);
+    true
+}
+
+/// 恢复下载：清除暂停令牌，下载线程从当前字节继续。
+#[tauri::command]
+#[cfg(desktop)]
+fn download_resume(app: AppHandle, id: String) -> bool {
+    let st = app.state::<AppState>();
+    let tokens = st.pause_tokens.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(flag) = tokens.get(&id) else { return false; };
+    flag.store(false, Ordering::Relaxed);
+    if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
+        d.state = "started".into();
+    }
+    push_state(&app);
+    true
+}
+
 /// 重试下载：复用历史记录的目标路径重新发起裸 GET；无记录时落到系统下载目录
 #[tauri::command]
 #[cfg(desktop)]
 fn download_retry(app: AppHandle, url: String) -> bool {
     let st = app.state::<AppState>();
-    let dest = {
+    let (dest, resume_from) = {
         let list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
         list.iter()
             .rev()
             .find(|d| d.url == url && !d.path.is_empty())
-            .map(|d| std::path::PathBuf::from(&d.path))
+            .map(|d| {
+                let exists = std::path::Path::new(&d.path).is_file();
+                let size = std::fs::metadata(&d.path).map(|m| m.len()).unwrap_or(0);
+                // 只有文件仍在且本地大小 >= 记录的已下载字节数，才安全续传
+                let resume = if exists && size >= d.received && d.received > 0 { d.received } else { 0 };
+                (std::path::PathBuf::from(&d.path), resume)
+            })
+            .unwrap_or((std::path::PathBuf::new(), 0))
     };
-    let dest = dest.unwrap_or_else(|| {
+    let dest = if dest.as_os_str().is_empty() {
         let name = url.rsplit('/').next().unwrap_or("download");
         let name = name.split('?').next().unwrap_or("download");
         app.path()
             .download_dir()
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(if name.is_empty() { "download" } else { name })
-    });
-    spawn_download(app, url, dest);
+    } else {
+        dest
+    };
+    spawn_download(app, url, dest, resume_from);
     true
 }
 
@@ -6219,8 +6277,7 @@ fn open_feedback() {
     let _ = std::process::Command::new("cmd").args(["/c", "start", "", url]).spawn();
     #[cfg(not(windows))]
     {
-        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
-        let _ = std::process::Command::new(opener).arg(url).spawn();
+        let _ = std::process::Command::new("open").arg(url).spawn();
     }
 }
 
@@ -6401,18 +6458,12 @@ fn reveal_download(path: String) {
             .creation_flags(0x08000000) // CREATE_NO_WINDOW
             .spawn();
     }
-    // macOS：Finder 选中文件；Linux：打开所在目录
+    // macOS：Finder 选中文件
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open")
             .args(["-R", &path])
             .spawn();
-    }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        if let Some(dir) = std::path::Path::new(&path).parent() {
-            let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
-        }
     }
 }
 
@@ -6430,10 +6481,6 @@ fn open_dir(dir: PathBuf) {
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open").arg(&dir).spawn();
-    }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
     }
 }
 
@@ -6602,19 +6649,15 @@ fn start_global_hotkeys(app: AppHandle) {
     });
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // 窗口程序没有控制台，panic 默认静默；统一落盘，方便排查
     std::panic::set_hook(Box::new(|info| {
         debug_log(&format!("PANIC: {}", info));
     }));
-    #[cfg(mobile)]
-    return mobile_run();
-    #[cfg(desktop)]
     desktop_run();
 }
 
-/// 桌面入口（Win/macOS/Linux）：多 webview 架构（chrome UI + 每标签一个 webview）
+/// 桌面入口（Windows / macOS）：多 webview 架构（chrome UI + 每标签一个 webview）
 #[cfg(desktop)]
 fn desktop_run() {
     let app = tauri::Builder::default()
@@ -6636,6 +6679,7 @@ fn desktop_run() {
         }))
         // 文件选择器：导入书签/密码/备份时让用户挑文件（desktop_run 已 cfg(desktop) 门控）
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(AppState {
             settings: Mutex::new(load_settings()),
             ..Default::default()
@@ -6723,6 +6767,8 @@ fn desktop_run() {
             get_downloads,
             clear_downloads,
             download_cancel,
+            download_pause,
+            download_resume,
             delete_download,
             download_retry,
             export_backup,
@@ -7042,367 +7088,6 @@ fn desktop_run() {
     });
 }
 
-// ==================== 移动端（Android/iOS） ====================
-// Tauri 移动端只有单 webview：整个应用就是一个 webview。
-// - mobile.html 是「主页」（搜索入口 / 标签列表 / 书签 / 设置入口）
-// - 点搜索结果后整个 webview 导航到目标网址，初始化脚本在远程页面注入
-//   「‹ 后退 / ⌂ 主页」悬浮条：‹ 用纯 JS history.back()，⌂ 直接 location 跳回主页
-// - 页面标题通过 capability 授权的 mob_report 命令上报（remote 上下文仅放行这一个命令）
-// - 标签只保留元信息（url/title），不保留页面滚动/表单状态（单 webview 架构的 v1 权衡）
-
-// MobTab 跨平台定义（桌面端不使用，仅供 AppState 字段类型一致）
-#[derive(Clone, Serialize)]
-struct MobTab {
-    id: String,
-    url: String,
-    title: String,
-    ts: u64,
-}
-
-#[cfg(mobile)]
-#[derive(Clone, Serialize)]
-struct MobStatePayload {
-    tabs: Vec<MobTab>,
-    active: Option<String>,
-}
-
-#[cfg(mobile)]
-static MOB_DATA_ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
-/// 移动端本地资源协议地址。
-/// Tauri 内部规则（manager::get_app_url）：Android/Windows 是
-/// `http://tauri.localhost/`，其它平台是 `tauri://localhost/`。
-/// 主页首次加载用 WebviewUrl::App 让 Tauri 自己解析，这里的地址只用于
-/// 「回主页」跳转，运行时还会被 MOB_HOME（真实解析结果）覆盖。
-#[cfg(mobile)]
-fn mob_base() -> &'static str {
-    tauri_origin()
-}
-
-#[cfg(mobile)]
-static MOB_HOME: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-#[cfg(mobile)]
-fn mob_home_url() -> String {
-    if let Some(h) = MOB_HOME.get() {
-        return h.clone();
-    }
-    format!("{}mobile.html", mob_base())
-}
-
-/// 注入到所有页面的初始化脚本：本地页（tauri://localhost）不注入浮层，
-/// 远程页注入「‹ 后退 / ⌂ 主页」悬浮条并上报页面标题。
-/// ⌂ 用 location 跳转（不需要 IPC），标题上报用 capability 放行的 mob_report。
-#[cfg(mobile)]
-fn mob_init_js() -> String {
-    let home = mob_home_url();
-    r#"(() => {
-  if (window.__TRAWL_MOBILE_OVERLAY__) return;
-  window.__TRAWL_MOBILE_OVERLAY__ = true;
-  const local = location.protocol === 'tauri:' || location.hostname === 'tauri.localhost';
-  if (local) return;
-  const HOME = '__HOME__';
-  const invoke = (() => { try { return window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke; } catch (e) { return null; } })();
-  let bar = null;
-  function ensureBar() {
-    if (bar || !document.body) return;
-    bar = document.createElement('div');
-    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;height:42px;display:flex;align-items:center;gap:6px;padding:0 8px;z-index:2147483647;background:rgba(247,249,251,0.96);border-bottom:1px solid rgba(0,0,0,0.08);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;';
-    const back = document.createElement('div');
-    back.textContent = '‹';
-    back.style.cssText = 'min-width:34px;height:34px;line-height:30px;text-align:center;font-size:24px;color:#333;border-radius:17px;cursor:pointer;user-select:none;';
-    back.addEventListener('click', () => { try { history.back(); } catch (e) {} });
-    const homeBtn = document.createElement('div');
-    homeBtn.textContent = '⌂ Trawl';
-    homeBtn.style.cssText = 'height:30px;line-height:30px;font-size:13px;font-weight:600;color:#1a73e8;background:#fff;border:1px solid #dde3ea;border-radius:15px;cursor:pointer;user-select:none;padding:0 12px;';
-    homeBtn.addEventListener('click', () => {
-      if (invoke) {
-        try {
-          Promise.resolve(invoke('mob_home')).catch(() => { location.href = HOME; });
-          return;
-        } catch (e) {}
-      }
-      location.href = HOME;
-    });
-    bar.appendChild(back);
-    bar.appendChild(homeBtn);
-    document.body.appendChild(bar);
-    setTimeout(report, 300);
-  }
-  function report() {
-    if (!invoke) return;
-    try {
-      invoke('mob_report', { url: location.href.split('#')[0], title: (document.title || location.hostname || '').slice(0, 120) });
-    } catch (e) {}
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { ensureBar(); report(); });
-  } else {
-    ensureBar();
-    report();
-  }
-})();
-"#
-    .replace("__HOME__", &home)
-}
-
-#[cfg(mobile)]
-fn mob_emit(app: &AppHandle) {
-    let payload = {
-        let state = app.state::<AppState>();
-        let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        MobStatePayload { tabs, active }
-    };
-    let _ = app.emit("mob-state", payload);
-}
-
-#[cfg(mobile)]
-fn mob_navigate(app: &AppHandle, url_str: &str) -> Result<(), String> {
-    let win = app
-        .get_webview_window("main")
-        .ok_or_else(|| "主窗口不存在".to_string())?;
-    let url: tauri::Url = url_str
-        .parse()
-        .map_err(|e| format!("URL 解析失败 {}: {}", url_str, e))?;
-    win.navigate(url).map_err(|e| e.to_string())
-}
-
-// ---- 移动端命令 ----
-
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_state(app: AppHandle) -> MobStatePayload {
-    let state = app.state::<AppState>();
-    let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    MobStatePayload { tabs, active }
-}
-
-/// 解析输入（搜索词或网址）并导航整个 webview。
-/// new_tab=true 或当前无活动空标签时新建标签记录。
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_open(app: AppHandle, input: String, new_tab: Option<bool>) -> Result<MobTab, String> {
-    let input = input.trim().to_string();
-    if input.is_empty() {
-        return Err("输入为空".to_string());
-    }
-    let state = app.state::<AppState>();
-    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    let target = resolve_input(&input, &settings);
-    let id = {
-        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
-        let mut act = state.mob_active.lock().unwrap_or_else(|e| e.into_inner());
-        let reuse = !new_tab.unwrap_or(false)
-            && act
-                .as_ref()
-                .and_then(|a| tabs.iter().find(|t| &t.id == a))
-                .map(|t| t.url.is_empty())
-                .unwrap_or(false);
-        let id = if reuse {
-            let a = act.clone().unwrap();
-            let t = tabs.iter_mut().find(|t| t.id == a).unwrap();
-            t.url = target.clone();
-            a
-        } else {
-            let t = MobTab {
-                id: gen_id("tab"),
-                url: target.clone(),
-                title: String::new(),
-                ts: now_ts(),
-            };
-            let id = t.id.clone();
-            tabs.push(t);
-            id
-        };
-        *act = Some(id.clone());
-        id
-    };
-    record_history(&state, &target, "");
-    mob_navigate(&app, &target)?;
-    mob_emit(&app);
-    let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
-    Ok(tabs
-        .iter()
-        .find(|t| t.id == id)
-        .cloned()
-        .unwrap_or(MobTab { id, url: target, title: String::new(), ts: now_ts() }))
-}
-
-/// 新建空白标签并回到主页
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_new_tab(app: AppHandle) {
-    let state = app.state::<AppState>();
-    {
-        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
-        tabs.push(MobTab {
-            id: gen_id("tab"),
-            url: String::new(),
-            title: String::new(),
-            ts: now_ts(),
-        });
-        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = tabs.last().map(|t| t.id.clone());
-    }
-    drop(state);
-    let _ = mob_navigate(&app, &mob_home_url());
-    mob_emit(&app);
-}
-
-/// 切换标签：导航到该标签的 url（空白标签回主页）
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_switch_tab(app: AppHandle, id: String) {
-    let state = app.state::<AppState>();
-    let url = {
-        // 锁顺序统一为 mob_tabs → mob_active（与其它 mob_* 一致，避免 ABBA 死锁）
-        let url = state
-            .mob_tabs
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|t| t.id == id)
-            .map(|t| t.url.clone());
-        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
-        url
-    };
-    drop(state);
-    let target = match url {
-        Some(u) if !u.is_empty() => u,
-        _ => mob_home_url(),
-    };
-    let _ = mob_navigate(&app, &target);
-    mob_emit(&app);
-}
-
-/// 关闭标签；若关的是活动标签，自动切到最近一个有内容的标签（都没有就回主页）
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_close_tab(app: AppHandle, id: String) {
-    let state = app.state::<AppState>();
-    let was_active;
-    let next_url;
-    {
-        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
-        was_active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id.as_str());
-        tabs.retain(|t| t.id != id);
-        let next = tabs.iter().rev().find(|t| !t.url.is_empty()).cloned();
-        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = next.as_ref().map(|t| t.id.clone());
-        next_url = next.map(|t| t.url);
-    }
-    drop(state);
-    if was_active {
-        let target = next_url.unwrap_or_else(mob_home_url);
-        let _ = mob_navigate(&app, &target);
-    }
-    mob_emit(&app);
-}
-
-/// 跳回主页（⌂ 按钮的 IPC 路径；浮层主路径是 location 跳转，此命令作兜底）
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_home(app: AppHandle) {
-    let _ = mob_navigate(&app, &mob_home_url());
-    mob_emit(&app);
-}
-
-/// 远程页面上报页面信息（capability 仅对 remote 上下文放行此命令）
-#[cfg(mobile)]
-#[tauri::command]
-fn mob_report(app: AppHandle, url: String, title: String) {
-    let state = app.state::<AppState>();
-    {
-        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
-        let mut act = state.mob_active.lock().unwrap_or_else(|e| e.into_inner());
-        // 优先精确匹配 url（去掉 fragment 后上报），匹配不到就更新活动标签的标题
-        let exact = tabs.iter_mut().find(|t| t.url == url);
-        if let Some(t) = exact {
-            t.title = title.clone();
-        } else if let Some(a) = act.clone() {
-            if let Some(t) = tabs.iter_mut().find(|t| t.id == a) {
-                if !t.url.is_empty() && url.starts_with(t.url.as_str()) {
-                    t.title = title.clone();
-                }
-            }
-        }
-    }
-    record_history(&state, &url, &title);
-    drop(state);
-    mob_emit(&app);
-}
-
-/// 移动端入口：单 webview，主页 = mobile.html
-#[cfg(mobile)]
-fn mobile_run() {
-    tauri::Builder::default()
-        .manage(AppState {
-            settings: Mutex::new(load_settings()),
-            ..Default::default()
-        })
-        .invoke_handler(tauri::generate_handler![
-            // 数据 / 设置（与桌面共用，均为纯数据命令）
-            get_settings,
-            save_settings,
-            reset_settings,
-            get_history,
-            clear_history,
-            remove_history_entry,
-            toggle_bookmark,
-            remove_bookmark,
-            create_bookmark_folder,
-            rename_bookmark_folder,
-            delete_bookmark_folder,
-            move_bookmark,
-            rename_bookmark,
-            remove_bookmarks_batch,
-            import_bookmarks,
-            get_extensions,
-            save_extensions,
-            get_downloads,
-            clear_downloads,
-            skip_update,
-            get_version,
-            debug_msg,
-            exit_app,
-            initial_state,
-            // 移动端专属
-            mob_state,
-            mob_open,
-            mob_new_tab,
-            mob_switch_tab,
-            mob_close_tab,
-            mob_home,
-            mob_report
-        ])
-        .setup(|app| {
-            // 数据目录：Android/iOS 没有 USERPROFILE，用应用私有目录
-            if let Ok(dir) = app.path().app_data_dir() {
-                let _ = MOB_DATA_ROOT.set(dir.join("data"));
-            }
-            start_state_worker(app.handle().clone());
-            // 用 WebviewUrl::App 交给 Tauri 解析成平台正确的本地资源地址
-            // （Android: http://tauri.localhost/mobile.html）
-            let win = tauri::WebviewWindowBuilder::new(
-                app,
-                "main",
-                WebviewUrl::App(std::path::PathBuf::from("mobile.html")),
-            )
-            .title("Trawl")
-            .initialization_script(&mob_init_js())
-            .build()
-            .map_err(|e| format!("创建主窗口失败: {e}"))?;
-            // 记录真实的主页地址，供注入浮层的「回主页」使用
-            if let Ok(u) = win.url() {
-                let _ = MOB_HOME.set(u.to_string());
-            }
-            Ok(())
-        })
-        .run(tauri::generate_context!())
-        .expect("Trawl 移动端启动失败");
-}
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -7569,14 +7254,14 @@ mod tests {
     fn empty_engine_list_falls_back() {
         let s = settings_with(vec![], "");
         let out = resolve_input("hello", &s);
-        assert!(out.starts_with("https://www.bing.com/search?q="), "{}", out);
+        assert!(out.starts_with("https://so.qq.com/isearch?query="), "{}", out);
     }
 
     #[test]
     fn empty_template_falls_back() {
         let s = settings_with(vec![engine("坏引擎", "")], "坏引擎");
         let out = resolve_input("hello", &s);
-        assert!(out.starts_with("https://www.bing.com/search?q="), "{}", out);
+        assert!(out.starts_with("https://so.qq.com/isearch?query="), "{}", out);
     }
 
     /// 超长输入不应 panic / 不应截断出错
@@ -7585,7 +7270,7 @@ mod tests {
         let s = Settings::default();
         let q = "长".repeat(5000);
         let out = resolve_input(&q, &s);
-        assert!(out.starts_with("https://www.bing.com/search?q="));
+        assert!(out.starts_with("https://so.qq.com/isearch?query="));
         assert!(out.len() > 5000);
     }
 
@@ -7594,7 +7279,7 @@ mod tests {
     fn javascript_scheme_is_searched_not_executed() {
         let s = Settings::default();
         let out = resolve_input("javascript:alert(1)", &s);
-        assert!(out.starts_with("https://www.bing.com/search?q="), "{}", out);
+        assert!(out.starts_with("https://so.qq.com/isearch?query="), "{}", out);
     }
 
     #[test]

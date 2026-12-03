@@ -1251,12 +1251,30 @@ let chromeToastTimer = null;
 function chromeToast(msg) {
   const el = $('#chrome-toast');
   if (!el) return;
+  el.classList.remove('dl-toast');
+  el.onclick = null;
   el.textContent = msg;
   el.classList.add('on');
   clearTimeout(chromeToastTimer);
   chromeToastTimer = setTimeout(() => el.classList.remove('on'), 2200);
 }
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
+// 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
+listen('download-toast', (ev) => {
+  const p = ev.payload || {};
+  const name = p.name || '文件';
+  const kind = p.kind;
+  const msg = kind === 'started' ? ('开始下载：' + name)
+    : kind === 'done' ? ('下载完成：' + name)
+    : kind === 'failed' ? ('下载失败：' + name + '（' + (p.reason || '未知错误') + '）')
+    : '下载：' + name;
+  chromeToast(msg + ' · 点击查看');
+  const el = $('#chrome-toast');
+  if (el) {
+    el.classList.add('dl-toast');
+    el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDownloads(); };
+  }
+});
 
 /* ---- 自绘询问框（替代原生 confirm/prompt，避免 WebView2 假死） ---- */
 let askResolve = null;

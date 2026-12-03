@@ -1,20 +1,17 @@
 fn main() {
-    // 为 app 自定义命令生成 allow-<cmd> 权限：capability 才能在 remote 上下文里
-    // 放行移动端注入浮层要用的 mob_home / mob_report。声明了 app manifest 后，
-    // 所有 app 命令都走 ACL，desktop capability 里必须显式放行全部命令。
+    // 为 app 自定义命令生成 allow-<cmd> 权限。声明了 app manifest 后，
+    // 所有 app 命令都走 ACL，capability 里必须显式放行全部命令。
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(&[
         "activate_tab", "capture_screen", "check_update",
         "clear_browsing_data", "clear_downloads", "clear_history", "remove_history_entry", "close_all_tabs_and_newtab",
         "close_group_tabs", "close_other_tabs", "close_overlay",
         "close_tab_cmd", "close_tabs", "close_workspace", "ctxmenu_pick",
-        "debug_msg", "delete_folder", "delete_download", "download_cancel", "download_retry", "duplicate_tab", "emit_shortcut",
+        "debug_msg", "delete_folder", "delete_download", "download_cancel", "download_pause", "download_resume", "download_retry", "duplicate_tab", "emit_shortcut",
         "exit_app", "export_backup", "find_in_page", "force_close_app",
         "get_ctxmenu", "get_downloads", "get_extensions", "get_history",
         "get_initial_history_count", "get_settings", "get_version", "import_backup", "import_bookmarks",
-        "initial_state", "layout", "mob_close_tab",
-        "mob_home", "mob_new_tab", "mob_open", "mob_report",
-        "mob_state", "mob_switch_tab", "nav_back", "nav_forward",
+        "initial_state", "layout", "nav_back", "nav_forward",
         "move_tab", "move_tab_to_folder", "create_folder", "remove_bookmarks_batch",
         "nav_reload", "navigate", "navigate_new_tab", "new_tab",
         "new_workspace", "open_brandpanel", "open_ctxmenu", "open_data_dir",

@@ -904,7 +904,7 @@ async function openDownloads() {
     bar.className = 'dl-bar';
     const fill = document.createElement('i');
     bar.appendChild(fill);
-    if (d.state === 'started') {
+    if (d.state === 'started' || d.state === 'paused') {
       // 速度/剩余时间：两次轮询之间的增量（后端 ts 每次进度更新都会刷新）
       let speedTxt = '';
       const prev = dlLast.get(d.id);
@@ -922,10 +922,10 @@ async function openDownloads() {
       dlLast.set(d.id, { received: d.received, at: nowMs });
       if (d.total > 0) {
         const pct = Math.min(100, Math.round(d.received * 100 / d.total));
-        meta.textContent = pct + '% · ' + fmtBytes(d.received) + '/' + fmtBytes(d.total) + speedTxt;
+        meta.textContent = (d.state === 'paused' ? '已暂停 · ' : '') + pct + '% · ' + fmtBytes(d.received) + '/' + fmtBytes(d.total) + speedTxt;
         fill.style.width = pct + '%';
       } else {
-        meta.textContent = '下载中 · ' + fmtBytes(d.received) + speedTxt;
+        meta.textContent = (d.state === 'paused' ? '已暂停 · ' : '下载中 · ') + fmtBytes(d.received) + speedTxt;
         bar.classList.add('indet');
       }
     } else if (d.state === 'done') {
@@ -988,9 +988,32 @@ async function openDownloads() {
         };
         el.appendChild(inst);
       }
-    } else if (d.state === 'started') {
-      // 进行中：有任务 id 才能取消（旧记录无 id 时不显示，避免误调）
+    } else if (d.state === 'started' || d.state === 'paused') {
+      // 进行中 / 已暂停：暂停、恢复、取消
       if (d.id) {
+        if (d.state === 'paused') {
+          const resume = document.createElement('button');
+          resume.className = 'dl-act';
+          resume.textContent = '继续';
+          resume.onclick = async (e) => {
+            e.stopPropagation();
+            try { await invoke('download_resume', { id: d.id }); }
+            catch { toast('恢复失败，请重试'); }
+            openDownloads();
+          };
+          el.appendChild(resume);
+        } else {
+          const pause = document.createElement('button');
+          pause.className = 'dl-act';
+          pause.textContent = '暂停';
+          pause.onclick = async (e) => {
+            e.stopPropagation();
+            try { await invoke('download_pause', { id: d.id }); }
+            catch { toast('暂停失败，请重试'); }
+            openDownloads();
+          };
+          el.appendChild(pause);
+        }
         const cancel = document.createElement('button');
         cancel.className = 'dl-act';
         cancel.textContent = '取消';

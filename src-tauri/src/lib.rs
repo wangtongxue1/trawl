@@ -183,6 +183,9 @@ struct Settings {
     /// 新建标签页插入位置：end（末尾）| after（当前标签之后）
     #[serde(default = "default_new_tab_position")]
     new_tab_position: String,
+    /// 一次性迁移标记：老配置首次加载时把默认引擎设为元宝搜索（之后不再覆盖用户选择）
+    #[serde(default)]
+    engine_migrated_v2: bool,
     /// 标签栏右侧的「标签列表」按钮是否显示
     #[serde(default = "default_true")]
     show_tablist_btn: bool,
@@ -273,6 +276,7 @@ impl Default for Settings {
             show_shortcuts: true,
             density: default_density(),
             new_tab_position: default_new_tab_position(),
+            engine_migrated_v2: true,
             show_tablist_btn: true,
             startup: default_startup(),
             newtab_bg: default_newtab_bg(),
@@ -4775,6 +4779,18 @@ fn load_settings() -> Settings {
     if settings.engines.len() != before { recovered = true; }
     if settings.engines.is_empty() {
         settings.engines = Settings::default().engines;
+        recovered = true;
+    }
+    // 一次性迁移：老配置补元宝搜索，并把默认引擎设为元宝（只做一次，之后尊重用户选择）
+    if !settings.engine_migrated_v2 {
+        if !settings.engines.iter().any(|e| e.name == "元宝搜索") {
+            settings.engines.insert(0, SearchEngine {
+                name: "元宝搜索".into(),
+                template: "https://so.qq.com/isearch?query={query}".into(),
+            });
+        }
+        settings.default_engine = "元宝搜索".into();
+        settings.engine_migrated_v2 = true;
         recovered = true;
     }
     if settings.default_engine == "必应" { settings.default_engine = "Bing".into(); }

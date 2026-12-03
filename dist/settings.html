@@ -1045,6 +1045,22 @@ const DEFAULTS = {
 };
 function withDefaults(raw) {
   const s = Object.assign({}, DEFAULTS, raw || {});
+  // 一次性迁移：老配置补元宝搜索并设为默认（只做一次，之后尊重用户选择）
+  if (!s.engineMigratedV2) {
+    if (!s.engines || !s.engines.length) {
+      s.engines = [
+        { name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' },
+        { name: '百度', template: 'https://www.baidu.com/s?wd={query}' },
+        { name: 'Bing', template: 'https://www.bing.com/search?q={query}' },
+        { name: '搜狗搜索', template: 'https://www.sogou.com/web?query={query}' },
+        { name: 'Google', template: 'https://www.google.com/search?q={query}' },
+      ];
+    } else if (!s.engines.some(e => e.name === '元宝搜索')) {
+      s.engines.unshift({ name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' });
+    }
+    s.defaultEngine = '元宝搜索';
+    s.engineMigratedV2 = true;
+  }
   if (!s.engines || !s.engines.length) {
     s.engines = [
       { name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' },

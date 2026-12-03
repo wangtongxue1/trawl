@@ -39,12 +39,6 @@ jobs:
           # Windows：MSI + NSIS 安装包（tauri.conf.json bundle.targets = all）
           - platform: 'windows-latest'
             args: ''
-          # macOS Apple Silicon (M1/M2/M3/M4)
-          - platform: 'macos-latest'
-            args: '--target aarch64-apple-darwin'
-          # macOS Intel
-          - platform: 'macos-latest'
-            args: '--target x86_64-apple-darwin'
 
     runs-on: ${{ matrix.settings.platform }}
     steps:
@@ -191,3 +185,83 @@ jobs:
           # --clobber：重建同一版本标签时覆盖旧产物，避免同名 asset 冲突导致发版失败
           gh release upload "v$VERSION" "${FILES[@]}" --clobber
 
+  # ============ macOS：单个 Runner 顺序构建两个架构，避免 ARM Runner 排队超时 ============
+  build-macos:
+    permissions:
+      contents: write
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Install frontend dependencies
+        run: npm install
+      - name: Prepare signing env (only if configured)
+        shell: bash
+        env:
+          APPLE_CERTIFICATE_IN: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERT_PASSWORD_IN: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY_IN: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID_IN: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD_IN: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID_IN: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "$APPLE_CERTIFICATE_IN" ]; then
+            {
+              printf 'APPLE_CERTIFICATE=%s\n' "$APPLE_CERTIFICATE_IN"
+              printf 'APPLE_CERTIFICATE_PASSWORD=%s\n' "$APPLE_CERT_PASSWORD_IN"
+              printf 'APPLE_SIGNING_IDENTITY=%s\n' "$APPLE_SIGNING_IDENTITY_IN"
+              printf 'APPLE_ID=%s\n' "$APPLE_ID_IN"
+              printf 'APPLE_PASSWORD=%s\n' "$APPLE_PASSWORD_IN"
+              printf 'APPLE_TEAM_ID=%s\n' "$APPLE_TEAM_ID_IN"
+            } >> "$GITHUB_ENV"
+            echo "macOS signing enabled"
+          fi
+      - name: Build both macOS targets and upload
+        shell: bash
+        run: |
+          set -o pipefail
+          CFG_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$VERSION" != "$CFG_VERSION" ]; then
+              echo "::error::tag $GITHUB_REF_NAME 与配置版本 $CFG_VERSION 不一致，拒绝构建"
+              exit 1
+            fi
+          else
+            VERSION="$CFG_VERSION"
+          fi
+          gh release view "v$VERSION" >/dev/null 2>&1 || \
+            gh release create "v$VERSION" --draft \
+              --title "Trawl 元搜浏览器 v$VERSION" \
+              --notes "Trawl 元搜浏览器新版本。Windows 用 .msi/.exe 或便携版 zip；macOS Apple Silicon 用 aarch64.dmg，Intel 用 x64.dmg。" 2>/dev/null || true
+          for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
+            echo "===== building $TARGET ====="
+            npm run tauri build -- --target "$TARGET" 2>&1 | tee "build-$TARGET.log"
+            STATUS=$?
+            if [ $STATUS -ne 0 ]; then
+              SHA=$(git rev-parse HEAD)
+              gh api -X POST "repos/$GH_REPO/git/refs" -f ref=refs/heads/ci-logs -f sha=$SHA >/dev/null 2>&1 || true
+              B64=$(base64 < "build-$TARGET.log" | tr -d '\n')
+              gh api -X PUT "repos/$GH_REPO/contents/logs/desktop-macOS-$TARGET-$GITHUB_RUN_ID.log" \
+                -f message="ci: macOS $TARGET build log" -f content="$B64" -f branch=ci-logs >/dev/null 2>&1 || true
+              tail -50 "build-$TARGET.log" | while IFS= read -r line; do
+                line=$(printf '%s' "$line" | cut -c1-300)
+                echo "::error::$line"
+              done
+              exit $STATUS
+            fi
+            BUNDLE="src-tauri/target/$TARGET/release/bundle"
+            FILES=( "$BUNDLE/dmg/"*.dmg )
+            gh release upload "v$VERSION" "${FILES[@]}" --clobber
+          done

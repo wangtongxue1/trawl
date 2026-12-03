@@ -308,14 +308,27 @@ const SITES = [
 function cfg() {
   let s = null;
   try { s = JSON.parse(localStorage.getItem('trawl-settings') || 'null'); } catch {}
+  // 一次性迁移：老配置里没有元宝搜索时补进去（不动用户已选的默认引擎，除非它已失效）
   if (s && s.engines && s.engines.length) {
-    // 兼容老配置：把旧 so.qq.com 模板升级为可用的直达 URL，保留元宝搜索
     let migrated = false;
     for (const e of s.engines) {
       if (e.template && e.template.includes('so.qq.com') && !e.template.includes('/isearch')) {
         e.template = 'https://so.qq.com/isearch?query={query}';
         migrated = true;
       }
+    }
+    if (!s.engines.some(e => e.name === '元宝搜索')) {
+      s.engines.push({ name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' });
+      migrated = true;
+    }
+    // 一次性迁移：老配置首次加载时默认引擎设为元宝（之后尊重用户在设置页的选择）
+    if (!s.engineMigratedV2) {
+      s.defaultEngine = '元宝搜索';
+      s.engineMigratedV2 = true;
+      migrated = true;
+    } else if (!s.defaultEngine || !s.engines.some(e => e.name === s.defaultEngine)) {
+      s.defaultEngine = '元宝搜索';
+      migrated = true;
     }
     if (migrated) { try { localStorage.setItem('trawl-settings', JSON.stringify(s)); } catch {} }
     return s;

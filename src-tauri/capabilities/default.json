@@ -54,7 +54,6 @@
     "allow-import-bookmarks",
     "allow-initial-state",
     "allow-layout",
-    "notification:default",
     "allow-move-bookmark",
     "allow-move-tab",
     "allow-move-tab-to-folder",

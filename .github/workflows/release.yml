@@ -196,7 +196,8 @@ jobs:
           else
             FILES=( "$B/dmg/"*.dmg )
           fi
-          gh release upload "v$VERSION" "${FILES[@]}"
+          # --clobber：重建同一版本标签时覆盖旧产物，避免同名 asset 冲突导致发版失败
+          gh release upload "v$VERSION" "${FILES[@]}" --clobber
 
   # ============ Android：APK（arm64） ============
   # 单 webview 移动端架构（lib.rs mobile 模块 + dist/mobile.html），v0.7.16 起恢复。

@@ -5,7 +5,7 @@
 个人浏览器，**Tauri 2 + WebView2/WKWebView** 实现，覆盖 Windows、macOS、Android。
 Trawl 取意「拖网」——一张网撒过所有搜索引擎，捞回全部结果再筛。
 
-当前版本：**v0.10.9**
+当前版本：**v0.11.0**
 
 ## 功能亮点
 
@@ -140,7 +140,7 @@ main 分支 push 只跑快速检查（`.github/workflows/ci.yml`，Windows / mac
 
 ```bash
 git push origin main
-git tag v0.10.9 && git push origin v0.10.9  # 只有 tag 会触发 Release 构建
+git tag v0.11.0 && git push origin v0.11.0  # 只有 tag 会触发 Release 构建
 # 构建完成后 Release 为草稿态，检查产物后在网页/API 上转正式（make_latest）
 ```
 

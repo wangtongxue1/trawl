@@ -3416,7 +3416,6 @@ fn parse_numbered_translation(raw: &str, count: usize) -> Vec<String> {
 
 /// 翻译服务凭据：DPAPI 加密存于用户数据目录，绝不写入项目源码/报告。
 /// 由安装时/首次配置写入；这里只读取并解密。
-#[cfg(desktop)]
 #[derive(serde::Deserialize, Default, Clone)]
 struct TranslateCredentials {
     #[serde(default)] baidu_appid: String,

@@ -142,7 +142,6 @@ svg { display: none; }
   <symbol id="i-zoom-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 6h16"/><path d="M9 6V4h6v2"/><path d="M6 6l1 14h10l1-14"/><path d="M10 10v6M14 10v6"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.6 13.4a3.6 3.6 0 0 0 5.1 0l2.4-2.4a3.6 3.6 0 0 0-5.1-5.1L11.7 7.2"/><path d="M13.4 10.6a3.6 3.6 0 0 0-5.1 0L5.9 13a3.6 3.6 0 0 0 5.1 5.1l1.3-1.3"/></symbol>
-  <symbol id="i-split" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M12 4v16"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.4l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.2-4.1 5.8-.8z"/></symbol>
   <symbol id="i-side" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></symbol>
   <symbol id="i-command" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M9.2 9.8l2 2.2-2 2.2M13.2 14.4h3"/></symbol>
@@ -173,7 +172,7 @@ svg { display: none; }
 try {
   const tc = window.__TAURI__ && window.__TAURI__.core;
   tc.invoke('get_settings').then(s => {
-    if (s && (s.theme === 'dark' || (s.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+    if (s && (s.theme === 'dark' || (s.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
       document.documentElement.dataset.theme = 'dark';
     }
     document.documentElement.dataset.accent = (s && s.accent) || 'green';
@@ -274,16 +273,16 @@ function sanitizeUrl(url, keepRef) {
 /** 翻译：页内沉浸式翻译由 Rust 侧 toggle_translate 注入脚本完成，不再跳百度 */
 
 async function build() {
-  let st = { tabs: [], split: null, settings: {} };
+  let st = { tabs: [], settings: {} };
   try { st = await invoke('initial_state'); } catch {}
   const active = (st.tabs || []).find(t => t.id === st.activeTab);
   const tabs = (st.tabs || []).filter(t => t.workspaceId === st.activeWorkspace);
-  const nextTab = active ? tabs[(tabs.findIndex(t => t.id === active.id) + 1) % Math.max(tabs.length, 1)] : null;
   const vertical = !!st.settings?.verticalTabs;
   const noActive = !active;
   const zoomPct = Math.round(((active && active.zoom) || 1) * 100);
 
   const items = [
+    /* ---- 标签与窗口（原拆在首尾两组，现合并） ---- */
     { label: '新建标签页', key: 'Ctrl+T', icon: 'i-plus', fn: () => runLocal('new_tab') },
     { label: '恢复上次关闭的标签', key: 'Ctrl+Shift+T', icon: 'i-clock', fn: async () => {
         try {
@@ -294,12 +293,24 @@ async function build() {
         } catch { toast('恢复失败'); setTimeout(close, 800); return; }
         close();
       } },
-    { label: '标签列表', key: 'Ctrl+Shift+L', icon: 'i-side', fn: () => runLocal('open_tablist') },
     { label: '新建窗口', key: 'Ctrl+N', icon: 'i-window', fn: () => runLocal('open_standalone_window', { incognito: false }) },
     { label: '新建无痕窗口', icon: 'i-incognito', fn: () => runLocal('open_standalone_window', { incognito: true }) },
+    { label: '复制标签页', icon: 'i-dup', off: noActive, fn: () => active && runLocal('duplicate_tab', { id: active.id }) },
+    { label: active && active.pinned ? '取消固定标签页' : '固定标签页', icon: 'i-pin', off: noActive, fn: () => active && runLocal('toggle_pin', { id: active.id }) },
+    { label: '关闭其他标签页', icon: 'i-closeothers', off: noActive || tabs.length < 2,
+      fn: async () => {
+        if (!active) return;
+        const ok = await confirmBox('关闭其他标签页？', `除「${active.title || '当前标签'}」外的 ${tabs.length - 1} 个标签页都会被关闭。`, '关闭');
+        if (!ok) return;
+        try { await invoke('close_other_tabs', { id: active.id }); }
+        catch { toast('关闭失败，请重试'); setTimeout(close, 800); return; }
+        close();
+      } },
+    { label: vertical ? '切换为水平标签栏' : '切换为垂直标签栏', icon: 'i-side', fn: () => runLocal('toggle_vertical_tabs') },
     { sep: true },
     { zoom: true, pct: zoomPct },
     { sep: true },
+    /* ---- 收藏与记录（删除浏览数据并入，不再是孤项） ---- */
     { label: '收藏当前页', key: 'Ctrl+D', icon: 'i-star', off: !active || isInternal(active),
       fn: async () => {
         if (!active) return;
@@ -309,30 +320,12 @@ async function build() {
     { label: '收藏夹', key: 'Ctrl+Shift+B', icon: 'i-bookmark', fn: () => runOverlay('ui_action', { what: 'bookmarks' }) },
     { label: '历史记录', key: 'Ctrl+H', icon: 'i-clock', fn: () => runOverlay('ui_action', { what: 'history' }) },
     { label: '下载', key: 'Ctrl+J', icon: 'i-download', fn: () => runOverlay('ui_action', { what: 'downloads' }) },
-    { label: '扩展程序', key: 'Ctrl+Shift+E', icon: 'i-ext', fn: () => runLocal('open_internal', { page: 'extensions' }) },
-  ];
-
-  if (active && nextTab && nextTab.id !== active.id) {
-    const on = st.split && st.split.length === 2;
-    items.push(
-      { label: on ? '退出分屏' : '与下一个标签分屏', key: 'Esc', icon: 'i-split', on: !!on,
-        fn: () => (on ? runLocal('exit_split') : runLocal('toggle_split', { id: nextTab.id })) },
-    );
-  }
-
-  items.push(
-    { sep: true },
     { label: '删除浏览数据', key: 'Ctrl+Shift+Del', icon: 'i-trash', fn: () => runLocal('open_internal', { page: 'settings#privacy-clear' }) },
     { sep: true },
-    { label: '重新加载', key: 'Ctrl+R', icon: 'i-reload', off: isInternal(active), fn: () => runLocal('nav_reload') },
+    /* ---- 页面操作 ---- */
     { label: '在页面上查找', key: 'Ctrl+F', icon: 'i-find', off: isInternal(active), fn: () => runOverlay('ui_action', { what: 'find' }) },
     { label: '翻译此页', icon: 'i-translate', off: !active || isInternal(active),
-      fn: async () => {
-        if (!active) return;
-        const ext = await extState('trawl-translate');
-        if (!ext.enabled) { toast('网页翻译插件未开启'); return; }
-        runLocal('toggle_translate', { id: active.id, to: ext.cfg.target ? String(ext.cfg.target) : null });
-      } },
+      fn: () => runLocal('emit_shortcut', { what: 'translate' }).catch(() => {}) },
     { label: '阅读模式', icon: 'i-book', off: !active || isInternal(active),
       fn: () => active && runLocal('toggle_reader', { id: active.id }) },
     { label: '复制当前网址', icon: 'i-link', off: !active || isInternal(active),
@@ -361,31 +354,13 @@ async function build() {
       } },
     { label: '打印…', key: 'Ctrl+P', icon: 'i-print', off: !active, fn: () => runLocal('print_page') },
     { sep: true },
-    { label: '复制标签页', icon: 'i-dup', off: noActive, fn: () => active && runLocal('duplicate_tab', { id: active.id }) },
-    { label: active && active.pinned ? '取消固定标签页' : '固定标签页', icon: 'i-pin', off: noActive, fn: () => active && runLocal('toggle_pin', { id: active.id }) },
-    { label: '关闭其他标签页', icon: 'i-closeothers', off: noActive || tabs.length < 2,
-      fn: async () => {
-        if (!active) return;
-        const ok = await confirmBox('关闭其他标签页？', `除「${active.title || '当前标签'}」外的 ${tabs.length - 1} 个标签页都会被关闭。`, '关闭');
-        if (!ok) return;
-        try { await invoke('close_other_tabs', { id: active.id }); }
-        catch { toast('关闭失败，请重试'); setTimeout(close, 800); return; }
-        close();
-      } },
-    { label: vertical ? '切换为水平标签栏' : '切换为垂直标签栏', icon: 'i-side', fn: () => runLocal('toggle_vertical_tabs') },
+    /* ---- 应用（退出并入，不再是孤项） ---- */
     { label: '命令面板', key: 'Ctrl+K', icon: 'i-command', fn: () => runOverlay('ui_action', { what: 'palette' }) },
-    { sep: true },
+    { label: '密码管理', icon: 'i-shield', fn: () => runLocal('open_internal', { page: 'passwords' }) },
     { label: '设置', icon: 'i-settings', fn: () => runLocal('open_internal', { page: 'settings' }) },
     { label: '帮助和反馈', icon: 'i-feedback', fn: () => runLocal('open_feedback') },
-    { label: '关于 Trawl 浏览器', icon: 'i-info',
-      fn: async () => {
-        let v = '';
-        try { v = await invoke('get_version'); } catch {}
-        toast('Trawl 元搜浏览器 v' + (v || '0.7.18') + ' · 把浏览器做薄，把搜索做快');
-      } },
-    { sep: true },
     { label: '退出', key: 'Alt+F4', icon: 'i-exit', fn: () => runLocal('exit_app') },
-  );
+  ];
 
   const card = document.getElementById('card');
   card.innerHTML = '';   // 预热浮层会重复 build，先清空，避免菜单项叠加
@@ -442,6 +417,7 @@ async function build() {
     const need = Math.ceil(Math.max(el.scrollHeight, el.getBoundingClientRect().height)) + 14;
     invoke('resize_overlay', { height: need }).catch(() => {});
   });
+  card.querySelector('.item:not(.off)')?.focus();
 }
 
 document.addEventListener('keydown', (e) => {

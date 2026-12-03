@@ -137,7 +137,7 @@ html, body {
 try {
   const core = window.__TAURI__.core;
   core.invoke('get_settings').then(s => {
-    if (s && (s.theme === 'dark' || (s.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+    if (s && (s.theme === 'dark' || (s.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
       document.documentElement.dataset.theme = 'dark';
     }
     document.documentElement.dataset.accent = (s && s.accent) || 'green';
@@ -319,7 +319,7 @@ async function refresh() {
 // 清除全部历史：二次确认，避免误点清空
 let clearArmed = false;
 let clearArmTimer = null;
-$('#clear-history').onclick = () => {
+function clearHistoryAction() {
   const btn = $('#clear-history');
   if (!clearArmed) {
     clearArmed = true;
@@ -342,7 +342,11 @@ $('#clear-history').onclick = () => {
     qbToast('浏览历史已清除');
     render();
   }).catch(() => qbToast('清除失败，请重试'));
-};
+}
+$('#clear-history').onclick = clearHistoryAction;
+$('#clear-history').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); clearHistoryAction(); }
+});
 
 refresh().then(render);
 </script>

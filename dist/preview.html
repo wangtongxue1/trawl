@@ -189,18 +189,11 @@ body[data-theme="dark"] .hintbar code { background: rgba(255,255,255,.08); }
     <div class="ctrl-group">
       <span class="ctrl-label">风格</span>
       <button class="seg-btn" data-skin-btn="aurora">① 静谧极光</button>
-      <button class="seg-btn" data-skin-btn="fluent">② 原生质感</button>
-      <button class="seg-btn" data-skin-btn="arc">③ Arc 流动</button>
-      <button class="seg-btn" data-skin-btn="ink">④ 素墨极简</button>
-      <button class="seg-btn on" data-skin-btn="grid">⑤ 终端网格</button>
-      <button class="seg-btn" data-skin-btn="safari">⑥ Safari</button>
-      <button class="seg-btn" data-skin-btn="notion">⑦ Notion</button>
-      <button class="seg-btn" data-skin-btn="linear">⑧ Linear</button>
-      <button class="seg-btn" data-skin-btn="carbon">⑨ Carbon 锐利</button>
-      <button class="seg-btn" data-skin-btn="vscode">⑩ VS Code</button>
-      <button class="seg-btn" data-skin-btn="github">⑪ GitHub</button>
-      <button class="seg-btn" data-skin-btn="nord">⑫ Nord</button>
-      <button class="seg-btn" data-skin-btn="dracula">⑬ Dracula 紫调</button>
+      <button class="seg-btn" data-skin-btn="arc">② Arc 流动</button>
+      <button class="seg-btn" data-skin-btn="ink">③ 素墨极简</button>
+      <button class="seg-btn on" data-skin-btn="grid">④ 终端网格</button>
+      <button class="seg-btn" data-skin-btn="safari">⑤ Safari 通透</button>
+      <button class="seg-btn" data-skin-btn="notion">⑥ Notion 纸张</button>
     </div>
     <div class="ctrl-group">
       <span class="ctrl-label">标签形态</span>
@@ -278,7 +271,6 @@ body[data-theme="dark"] .hintbar code { background: rgba(255,255,255,.08); }
         </div>
       </div>
       <div class="tool-group">
-        <button id="btn-extensions"><svg class="ic"><use href="#i-puzzle"></use></svg></button>
         <button id="btn-history"><svg class="ic"><use href="#i-clock"></use></svg></button>
         <span class="tool-sep"></span>
         <button id="btn-more"><svg class="ic"><use href="#i-more"></use></svg></button>
@@ -371,12 +363,6 @@ const skins = {
     scene: '日常主力使用、长时间浏览。想要科技感，但不希望视觉打扰内容。',
     change: '光斑 3→2、透明降到 34%、模糊加大；删掉 favicon/logo/按钮/进度条发光；时钟改实色；快捷卡去掉 3D 旋转与光泽扫过。'
   },
-  fluent: {
-    name: '原生质感', en: 'Fluent Native', rec: false,
-    feature: 'Windows Mica 灰阶、8px 圆角、零发光零渐变字，完全靠边框和阴影建立层次。',
-    scene: '办公场景、Windows 生态、追求「像系统自带」的克制与一致。',
-    change: '全部光效归零；旋转描边与搜索卡流光边停用；圆角统一 8px；极光背景移除；强调色只用于激活条和开关。'
-  },
   arc: {
     name: 'Arc 流动', en: 'Arc Flow', rec: false,
     feature: '柔和壁纸渐变 + 大圆角 + 半透明玻璃顶栏，时钟放大到 60px，整体明亮通透。',
@@ -406,42 +392,6 @@ const skins = {
     feature: '暖白纸张底 + 暖灰文字 + 极小圆角与阴影，排版感强，像文档工作台而非浏览器。',
     scene: '内容型工作、笔记/知识库场景；偏好温暖低对比的阅读氛围。',
     change: '色温从冷灰全部转暖（#37352f 文字系）；圆角压到 4–8px；阴影几乎归零；胶囊全改小方角。'
-  },
-  linear: {
-    name: 'Linear 精密', en: 'Linear', rec: false,
-    feature: '细边框 + 12px 紧凑字号 + 极小圆角 + 左侧激活竖线，软件产品质感而非网页感；明暗随主题切换。',
-    scene: '开发者工具、效率软件、专业工作台；偏好信息密度与克制配色。',
-    change: '字号整体收小 1px；圆角压到 4–8px；导航激活态改左侧 2px 竖线；去掉发光，只留细边框。'
-  },
-  carbon: {
-    name: 'Carbon 锐利', en: 'Carbon', rec: false,
-    feature: '强对比边框 + 零阴影 + 2–6px 小圆角，最硬朗直接的高对比方案；明暗随主题切换。',
-    scene: '偏好锐利秩序感、高对比可读性；搭配深色主题尤其克制。',
-    change: '边框对比加倍；所有阴影移除；圆角收到 2–6px；光效只保留聚焦 2px 环。'
-  },
-  vscode: {
-    name: 'VS Code 编辑器', en: 'VS Code', rec: false,
-    feature: '熟悉的 #1e1e1e 编辑器配色、细边框、方角；分区标题用等宽字体，聚焦时是明显的强调色描边。',
-    scene: '开发者、长时间编码；习惯 VS Code 配色、想要零干扰的工作台。',
-    change: '整体套用 VS Code 色板（#1e1e1e / #252526 / #cccccc）；圆角收至 2–6px；去掉所有光效，聚焦改用 2px 实色环。'
-  },
-  github: {
-    name: 'GitHub 极简', en: 'GitHub', rec: false,
-    feature: 'GitHub 官方色板 + 极细边框 + 零阴影，明暗自动切换，像在用一个网页产品而非浏览器。',
-    scene: '喜欢 GitHub 界面、追求熟悉与稳定；明暗主题都要好看。',
-    change: '采用 GitHub Primer 色板与 #d0d7de 细边框；阴影归零；地址栏/搜索卡改细描边；配深色主题时自动切 #0d1117。'
-  },
-  nord: {
-    name: 'Nord 极地', en: 'Nord', rec: false,
-    feature: '低饱和蓝灰 #2e3440 + 柔和圆角 + #88c0d0 冰蓝聚焦，北欧冷调、安静耐看。',
-    scene: '喜欢低饱和冷色、长时间使用不疲劳；追求柔和统一的氛围。',
-    change: '套用 Nord 蓝灰色板；圆角放宽到 4–14px 圆角矩形；聚焦光环改冰蓝 #88c0d0；背景柔光降到极淡。'
-  },
-  dracula: {
-    name: 'Dracula 紫调', en: 'Dracula', rec: false,
-    feature: '紫粉点缀 + 柔和大圆角，开发者熟悉的 Dracula 气质；浅色为暖白紫调，深色为经典 #282a36。',
-    scene: '开发者、夜间或日间都可用；想要辨识度高又不夸张的紫色方案。',
-    change: '套用 Dracula 色板；分区标题在浅色用深紫、深色用 #bd93f9；聚焦光环用紫色、状态用玫粉；圆角放宽到 4–14px。'
   }
 };
 

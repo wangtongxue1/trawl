@@ -28,6 +28,8 @@ body {
   background: var(--bg); color: var(--text);
   min-height: 100vh; font-size: 13px;
 }
+/* 设置页不要 theme.css 的极光 blur / 网格伪元素，避免切 accent 卡死 */
+body::before, body::after { content: none !important; display: none !important; }
 svg { display: none; }
 .ic {
   width: 16px; height: 16px; flex-shrink: 0; display: block;
@@ -96,6 +98,7 @@ svg { display: none; }
 .nav-item.active .ic { stroke-width: 2; }
 .nav-item .ext-mark { margin-left: auto; color: var(--text-3); font-size: 11px; }
 .nav-item.hidden-by-search { display: none; }
+.section.removed-sec { display: none !important; }
 .nav-group-title.hidden-by-search { display: none; }
 .sidebar-foot { margin-top: 10px; padding: 8px 11px 0; font-size: 11px; color: var(--text-3); border-top: 1px solid var(--border); }
 .search-empty {
@@ -245,26 +248,6 @@ svg { display: none; }
   width: 6px; height: 6px; border-radius: 50%; background: var(--pv, #10b981);
 }
 .skin-note { font-size: 11px; color: var(--text-3); line-height: 1.6; padding: 0 18px 16px; }
-.bg-grid { display: flex; gap: 12px; padding: 4px 18px 16px; flex-wrap: wrap; }
-.bg-card {
-  width: 108px; height: 76px; border-radius: 11px;
-  border: 1.5px solid var(--border); background: var(--panel);
-  cursor: pointer; position: relative; overflow: hidden;
-  color: var(--text-2); font-family: inherit; font-size: 12px;
-}
-.bg-card span.sw { position: absolute; inset: 0; }
-.bg-card span.sw.plain { background: #f7faf8; }
-.bg-card span.sw.gray { background: #eceff3; }
-.bg-card span.sw.gradient { background: linear-gradient(165deg, #eaf7f0 0%, #e8f1fb 48%, #f5eefb 100%); }
-.bg-card span.sw.dark { background: #15181d; }
-.bg-card em {
-  position: absolute; left: 0; right: 0; bottom: 0;
-  font-style: normal; font-size: 11px; text-align: center;
-  padding: 4px 0; background: rgba(255,255,255,.86); color: #3c4650;
-}
-.bg-card.dark em { background: rgba(21,24,29,.86); color: #cbd2da; }
-.bg-card.active em { background: var(--border-strong); color: var(--text); font-weight: 600; }
-
 /* 搜索引擎 */
 .engine-row {
   display: flex; align-items: center; gap: 12px;
@@ -500,33 +483,19 @@ kbd {
 <div class="app">
   <aside class="sidebar">
     <nav class="nav" id="nav">
-      <div class="nav-group-title">个人资料</div>
-      <div class="nav-item" data-sec="autofill" data-kw="密码 自动填充 密码管理 csv 登录"><svg class="ic"><use href="#i-autofill"/></svg>本机密码管理</div>
-      <div class="nav-group-title">隐私、搜索和服务</div>
-      <div class="nav-item" data-sec="privacy" data-kw="隐私 安全 无痕 删除浏览数据 cookie 缓存 历史"><svg class="ic"><use href="#i-shield"/></svg>隐私与安全</div>
+      <div class="nav-group-title">设置</div>
       <div class="nav-item" data-sec="search" data-kw="搜索引擎 默认 元宝 百度 bing google"><svg class="ic"><use href="#i-search"/></svg>搜索引擎</div>
-      <div class="nav-item" data-sec="defaultbrowser" data-kw="默认浏览器 系统 链接"><svg class="ic"><use href="#i-browser"/></svg>默认浏览器</div>
-      <div class="nav-group-title">外观</div>
-      <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 强调色 背景 深色 浅色"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
-      <div class="nav-item" data-sec="appearance" data-kw="外观 密度 书签栏 工具栏按钮 字号"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
-      <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组"><svg class="ic"><use href="#i-tabs"/></svg>标签和标签组</div>
-      <div class="nav-group-title">起始页面</div>
-      <div class="nav-item" data-sec="startup" data-kw="启动 主页 新标签页 时钟 常用网站 恢复"><svg class="ic"><use href="#i-flag"/></svg>起始页面</div>
-      <div class="nav-group-title">下载、语言和无障碍</div>
+      <div class="nav-item" data-sec="startup" data-kw="起始页 主页 首页 时钟 常用网站 新标签页"><svg class="ic"><use href="#i-search"/></svg>起始页面</div>
+      <div class="nav-item" data-sec="personalize" data-kw="个性化 主题 风格 界面风格 皮肤 强调色 模式 浅色 深色 跟随系统"><svg class="ic"><use href="#i-palette"/></svg>个性化</div>
+      <div class="nav-item active" data-sec="appearance" data-kw="外观 密度 紧凑 书签栏 工具栏 标签列表 历史 下载按钮 字号"><svg class="ic"><use href="#i-appearance"/></svg>外观</div>
+      <div class="nav-item" data-sec="privacy" data-kw="隐私 安全 无痕 删除浏览数据 cookie 缓存 历史"><svg class="ic"><use href="#i-shield"/></svg>隐私与安全</div>
+      <div class="nav-item" data-sec="autofill" data-kw="密码 自动填充 密码管理 csv 登录 账号"><svg class="ic"><use href="#i-autofill"/></svg>本机密码管理</div>
+      <div class="nav-item" data-sec="tabs" data-kw="标签 标签组 竖排 关闭标签 分组 快捷键 手势"><svg class="ic"><use href="#i-tabs"/></svg>标签与快捷键</div>
       <div class="nav-item" data-sec="downloads" data-kw="下载 文件 记录 保存位置"><svg class="ic"><use href="#i-download"/></svg>下载内容</div>
-      <div class="nav-item" data-sec="language" data-kw="语言 翻译 中文 english"><svg class="ic"><use href="#i-lang"/></svg>语言</div>
-      <div class="nav-item" data-sec="accessibility" data-kw="无障碍 字号 动效 对比度"><svg class="ic"><use href="#i-access"/></svg>无障碍</div>
-      <div class="nav-item" data-sec="shortcuts" data-kw="快捷键 手势 键盘 ctrl"><svg class="ic"><use href="#i-keyboard"/></svg>快捷键与手势</div>
-      <div class="nav-group-title">系统和性能</div>
-      <div class="nav-item" data-sec="performance" data-kw="性能 内存 缓存 渲染"><svg class="ic"><use href="#i-perf"/></svg>性能</div>
-      <div class="nav-item" data-sec="system" data-kw="系统 开机启动 关闭 托盘 任务栏 退出 最小化"><svg class="ic"><use href="#i-system"/></svg>系统</div>
-      <div class="nav-item" data-sec="reset" data-kw="重置 恢复默认 出厂"><svg class="ic"><use href="#i-reset"/></svg>重置设置</div>
-      <div class="nav-sep"></div>
-      <div class="nav-item" data-sec="extensions" data-kw="扩展 插件"><svg class="ic"><use href="#i-ext"/></svg>扩展程序<span class="ext-mark">↗</span></div>
-      <div class="nav-item" data-sec="about" data-kw="关于 版本 更新 检查升级"><svg class="ic"><use href="#i-info"/></svg>关于 Trawl</div>
+      <div class="nav-item" data-sec="about" data-kw="关于 版本 更新 检查升级 系统 开机启动"><svg class="ic"><use href="#i-info"/></svg>关于 Trawl</div>
       <div class="search-empty" id="nav-empty">没有匹配的设置项</div>
     </nav>
-    <div class="sidebar-foot">Trawl Browser · v0.7.30</div>
+    <div class="sidebar-foot">Trawl Browser</div>
   </aside>
 
   <main class="main">
@@ -542,7 +511,7 @@ kbd {
       <div class="card">
         <div class="card-title">本机密码管理</div>
         <div class="row first">
-          <div class="info"><div class="t">密码管理工具</div><div class="d">按站点管理帐号密码：搜索、添加、修改、安全检查；显示密码前需要通过本机身份验证（Windows Hello / macOS Touch ID）。</div></div>
+          <div class="info"><div class="t">密码管理工具</div><div class="d">按站点管理帐号密码：搜索、添加、修改、安全检查；密码只保存在本机，网页请求自动填入时会先弹窗征求您的同意。</div></div>
           <button class="btn-ghost" id="btn-open-passwords">打开密码管理工具</button>
         </div>
         <div id="pw-list"><div class="empty-line">还没有保存密码。可从浏览器导出的 CSV 导入，或在密码管理工具里添加。</div></div>
@@ -630,59 +599,45 @@ kbd {
 
     <!-- 个性化 -->
     <section class="section" id="sec-personalize">
-      <div class="head"><h1>个性化</h1><p>主题、强调色与新标签页的外观。</p></div>
+      <div class="head"><h1>个性化</h1><p>主题风格、强调色与显示模式。</p></div>
       <div class="card">
-        <div class="card-title">主题</div>
-        <div class="theme-grid">
-          <button class="theme-card active" data-theme="light"><span class="preview light"><i></i><i></i><i></i></span>浅色</button>
-          <button class="theme-card" data-theme="dark"><span class="preview dark"><i></i><i></i><i></i></span>深色</button>
-          <button class="theme-card" data-theme="auto"><span class="preview auto"><i></i><i></i><i></i></span>跟随系统</button>
-        </div>
-        <div class="card-title">强调色 <span class="skin-tip">由下方「界面风格」统一决定</span></div>
-        <div class="accent-row" id="accent-locked" style="opacity:.7;pointer-events:none">
-          <button class="accent-dot" data-accent="green" style="--c:#10b981" title="青绿"></button>
-          <button class="accent-dot" data-accent="blue" style="--c:#3b82f6" title="蓝"></button>
-          <button class="accent-dot" data-accent="purple" style="--c:#8b5cf6" title="紫"></button>
-          <button class="accent-dot" data-accent="orange" style="--c:#f59e0b" title="橙"></button>
-          <button class="accent-dot" data-accent="teal" style="--c:#14b8a6" title="青碧"></button>
-          <button class="accent-dot" data-accent="rose" style="--c:#f43f5e" title="玫红"></button>
-          <button class="accent-dot" data-accent="indigo" style="--c:#6366f1" title="靛蓝"></button>
-          <button class="accent-dot" data-accent="lime" style="--c:#65a30d" title="青柠"></button>
-        </div>
-        <div id="accent-from-skin" style="font-size:11px;color:var(--text-3);margin:-2px 0 10px">当前：<span id="accent-skin-name">终端网格</span></div>
-      </div>
-      <div class="card">
-        <div class="card-title">界面风格 <span class="skin-tip">13 套 · 点击即时应用到所有窗口</span></div>
+        <div class="card-title">主题 <span class="skin-tip">6 套 · 点击即时应用到所有窗口</span></div>
         <div class="skin-grid" id="skin-grid">
           <button class="skin-card" data-skin="aurora" style="--pv:#14b8a6;--pv-bg:#ffffff;--pv-chrome:#eef4f4;--pv-line:#dde5e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>静谧极光</button>
-          <button class="skin-card" data-skin="fluent" style="--pv:#8a97a8;--pv-bg:#ffffff;--pv-chrome:#f2f4f7;--pv-line:#e2e6ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>原生质感</button>
           <button class="skin-card" data-skin="arc" style="--pv:#a78bfa;--pv-bg:#fdfbff;--pv-chrome:#f3edfb;--pv-line:#e5dcf5"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Arc 流动</button>
           <button class="skin-card" data-skin="ink" style="--pv:#374151;--pv-bg:#ffffff;--pv-chrome:#f6f6f6;--pv-line:#e4e4e4"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>素墨极简</button>
           <button class="skin-card active" data-skin="grid" style="--pv:#10b981;--pv-bg:#ffffff;--pv-chrome:#eef3f1;--pv-line:#dbe5e1"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>终端网格</button>
           <button class="skin-card" data-skin="safari" style="--pv:#3b9ae1;--pv-bg:#ffffff;--pv-chrome:#f4f6f9;--pv-line:#e0e6ee"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Safari 通透</button>
           <button class="skin-card" data-skin="notion" style="--pv:#a8a29e;--pv-bg:#ffffff;--pv-chrome:#f5f4f0;--pv-line:#e6e3dc"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Notion 纸张</button>
-          <button class="skin-card" data-skin="linear" style="--pv:#5e6ad2;--pv-bg:#ffffff;--pv-chrome:#f1f2f7;--pv-line:#dfe1ea"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Linear 精密</button>
-          <button class="skin-card" data-skin="carbon" style="--pv:#525a66;--pv-bg:#ffffff;--pv-chrome:#eff0f2;--pv-line:#dcdee2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Carbon 锐利</button>
-          <button class="skin-card" data-skin="vscode" style="--pv:#3b82f6;--pv-bg:#ffffff;--pv-chrome:#f3f3f3;--pv-line:#e2e2e2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>VS Code</button>
-          <button class="skin-card" data-skin="github" style="--pv:#6e7681;--pv-bg:#ffffff;--pv-chrome:#f3f5f8;--pv-line:#dfe3e8"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>GitHub 极简</button>
-          <button class="skin-card" data-skin="nord" style="--pv:#88c0d0;--pv-bg:#ffffff;--pv-chrome:#eef1f6;--pv-line:#dde3ec"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Nord 极地</button>
-          <button class="skin-card" data-skin="dracula" style="--pv:#bd93f9;--pv-bg:#fdfcf7;--pv-chrome:#f4effa;--pv-line:#e6ddf2"><span class="sk-prev"><i class="pv-bar"></i><i class="pv-field"></i><i class="pv-line"></i><i class="pv-dot"></i></span>Dracula 紫调</button>
         </div>
-        <p class="skin-note">明暗由上方「主题」独立控制；13 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
+        <p class="skin-note">明暗由下方「模式」独立控制；6 套风格都适配浅色与深色。选择保存在本地，重启后保留，并对已打开的所有窗口即时生效。</p>
       </div>
       <div class="card">
-        <div class="card-title">新标签页背景</div>
-        <div class="bg-grid" id="bg-grid">
-          <button class="bg-card" data-v="plain"><span class="sw plain"></span><em>纯白</em></button>
-          <button class="bg-card" data-v="gray"><span class="sw gray"></span><em>浅灰</em></button>
-          <button class="bg-card" data-v="gradient"><span class="sw gradient"></span><em>渐变</em></button>
-          <button class="bg-card dark" data-v="dark"><span class="sw dark"></span><em>暗色</em></button>
+        <div class="card-title">强调色 <span class="skin-tip">由上方「主题」统一决定</span></div>
+        <div class="accent-row" id="accent-locked" style="opacity:.7;pointer-events:none">
+          <button class="accent-dot" disabled data-accent="green" style="--c:#10b981" title="青绿"></button>
+          <button class="accent-dot" disabled data-accent="blue" style="--c:#3b82f6" title="蓝"></button>
+          <button class="accent-dot" disabled data-accent="purple" style="--c:#8b5cf6" title="紫"></button>
+          <button class="accent-dot" disabled data-accent="orange" style="--c:#f59e0b" title="橙"></button>
+          <button class="accent-dot" disabled data-accent="teal" style="--c:#14b8a6" title="青碧"></button>
+          <button class="accent-dot" disabled data-accent="rose" style="--c:#f43f5e" title="玫红"></button>
+          <button class="accent-dot" disabled data-accent="indigo" style="--c:#6366f1" title="靛蓝"></button>
+          <button class="accent-dot" disabled data-accent="lime" style="--c:#65a30d" title="青柠"></button>
+        </div>
+        <div id="accent-from-skin" style="font-size:11px;color:var(--text-3);margin:-2px 0 10px">当前：<span id="accent-skin-name">终端网格</span></div>
+      </div>
+      <div class="card">
+        <div class="card-title">模式 <span class="skin-tip">浅色 / 深色 / 跟随系统</span></div>
+        <div class="theme-grid">
+          <button class="theme-card active" data-theme="light"><span class="preview light"><i></i><i></i><i></i></span>浅色</button>
+          <button class="theme-card" data-theme="dark"><span class="preview dark"><i></i><i></i><i></i></span>深色</button>
+          <button class="theme-card" data-theme="auto"><span class="preview auto"><i></i><i></i><i></i></span>跟随系统</button>
         </div>
       </div>
     </section>
 
     <!-- 性能 -->
-    <section class="section" id="sec-performance">
+    <section class="section removed-sec" id="sec-performance" style="display:none">
       <div class="head"><h1>性能</h1><p>标签页的创建方式与内存占用。</p></div>
       <div class="card">
         <div class="row first">
@@ -724,10 +679,6 @@ kbd {
         <div class="row">
           <div class="info"><div class="t">显示「标签列表」按钮</div><div class="d">标签栏右侧的四宫格按钮，点击打开标签管理面板。</div></div>
           <label class="switch"><input type="checkbox" id="set-tablist"><span class="slider"></span></label>
-        </div>
-        <div class="row">
-          <div class="info"><div class="t">显示「扩展程序」按钮</div><div class="d">工具栏右侧的拼图按钮。也可以直接右键工具栏按钮把它隐藏。</div></div>
-          <label class="switch"><input type="checkbox" id="set-btn-ext"><span class="slider"></span></label>
         </div>
         <div class="row">
           <div class="info"><div class="t">显示「历史记录」按钮</div><div class="d">工具栏右侧的时钟按钮，点开历史面板。</div></div>
@@ -775,7 +726,7 @@ kbd {
     </section>
 
     <!-- 快捷键与手势 -->
-    <section class="section" id="sec-shortcuts">
+    <section class="section removed-sec" id="sec-shortcuts" style="display:none">
       <div class="head"><h1>快捷键与手势</h1><p>窗口获得焦点时生效，不会抢占其它程序的按键。</p></div>
       <div class="card">
         <div class="card-title">标签页与导航</div>
@@ -809,7 +760,7 @@ kbd {
     </section>
 
     <!-- 默认浏览器 -->
-    <section class="section" id="sec-defaultbrowser">
+    <section class="section removed-sec" id="sec-defaultbrowser" style="display:none">
       <div class="head"><h1>默认浏览器</h1><p>让系统里的链接直接交给 Trawl 打开。</p></div>
       <div class="card">
         <div class="row first">
@@ -854,7 +805,7 @@ kbd {
     </section>
 
     <!-- 语言 -->
-    <section class="section" id="sec-language">
+    <section class="section removed-sec" id="sec-language" style="display:none">
       <div class="head"><h1>语言</h1><p>界面语言与网页的语言偏好。</p></div>
       <div class="card">
         <div class="row first">
@@ -896,7 +847,7 @@ kbd {
     </section>
 
     <!-- 无障碍 -->
-    <section class="section" id="sec-accessibility">
+    <section class="section removed-sec" id="sec-accessibility" style="display:none">
       <div class="head"><h1>无障碍</h1><p>让界面更适合自己看。</p></div>
       <div class="card">
         <div class="row first">
@@ -920,7 +871,7 @@ kbd {
     </section>
 
     <!-- 系统 -->
-    <section class="section" id="sec-system">
+    <section class="section removed-sec" id="sec-system" style="display:none">
       <div class="head"><h1>系统</h1><p>开机启动、关闭行为与本机数据位置。</p></div>
       <div class="card">
         <div class="row first">
@@ -946,7 +897,7 @@ kbd {
     </section>
 
     <!-- 重置设置 -->
-    <section class="section" id="sec-reset">
+    <section class="section removed-sec" id="sec-reset" style="display:none">
       <div class="head"><h1>重置设置</h1><p>把全部选项恢复到出厂状态，不会删除书签、历史与标签页。</p></div>
       <div class="card">
         <div class="row first">
@@ -958,7 +909,7 @@ kbd {
     </section>
 
     <!-- 扩展程序 -->
-    <section class="section" id="sec-extensions">
+    <section class="section removed-sec" id="sec-extensions" style="display:none">
       <div class="head"><h1>扩展程序</h1><p>管理内置插件与本地扩展，或查看扩展占用的快捷键。</p></div>
       <div class="card">
         <div class="row first">
@@ -967,7 +918,6 @@ kbd {
         </div>
         <div class="row">
           <div class="info"><div class="t">打开扩展程序页</div><div class="d">在新标签页查看全部扩展、开发者模式与快捷键。</div></div>
-          <button class="btn-primary" id="btn-open-ext">打开</button>
         </div>
       </div>
       <div class="tip">地址栏右侧的拼图按钮也可以随时打开扩展程序页。</div>
@@ -980,17 +930,17 @@ kbd {
         <div class="about-line">
           <img class="about-logo" src="logo/trawl-icon.svg" alt="">
           <div>
-            <h2>Trawl 元搜浏览器 <span class="badge" id="about-ver">v0.7.30</span></h2>
-            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br>Trawl 取意「拖网」——一张网撒过所有搜索引擎，捞回全部结果再筛。</p>
+            <h2>Trawl 元搜浏览器 <span class="badge" id="about-ver">—</span></h2>
+            <p>基于 Tauri 2 + WebView2。<br>把浏览器做薄，把搜索做快。Less browser. More search.<br>Trawl 取意「拖网」——一次输入，直达结果。</p>
           </div>
         </div>
         <div class="row">
-          <div class="info"><div class="t">获取更新</div><div class="d">启动时会自动检查新版本；也可以在这里手动检查。发现新版本时可直接前往下载页。</div></div>
+          <div class="info"><div class="t">获取更新</div><div class="d">启动时会自动检查新版本；也可以在这里手动检查。发现新版本时可直接在应用内下载安装包。</div></div>
           <button class="btn-ghost" id="btn-check-update">检查更新</button>
         </div>
         <div class="upd-status" id="upd-status">上次检查：—</div>
         <div class="upd-actions" id="upd-actions" style="display:none">
-          <button class="btn-primary" id="upd-now">立即更新</button>
+          <button class="btn-primary" id="upd-now">下载并安装</button>
           <button class="btn-ghost" id="upd-later">以后再说</button>
         </div>
       </div>
@@ -1124,16 +1074,15 @@ function paintChoice() {
   document.querySelectorAll('.theme-card').forEach(b => b.classList.toggle('active', b.dataset.theme === (S.theme || 'light')));
   document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === (S.accent || 'green')));
   // 皮肤高亮跟随皮肤引擎的当前值（localStorage 为真相源，跨窗口一致）
-  const curSkin = (window.TrawlSkin && TrawlSkin.get()) || 'grid';
+  const curSkin = (window.TrawlSkin && window.TrawlSkin.get()) || 'grid';
   document.querySelectorAll('#skin-grid .skin-card').forEach(b => b.classList.toggle('active', b.dataset.skin === curSkin));
   // 强调色由皮肤决定：显示皮肤中文名，并高亮最接近的色点
-  const skinNames = { aurora:'静谧极光', fluent:'原生质感', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张', linear:'Linear 精密', carbon:'Carbon 锐利', vscode:'VS Code', github:'GitHub 极简', nord:'Nord 极地', dracula:'Dracula 紫调' };
+  const skinNames = { aurora:'静谧极光', arc:'Arc 流动', ink:'素墨极简', grid:'终端网格', safari:'Safari 通透', notion:'Notion 纸张' };
   const nameEl = document.getElementById('accent-skin-name');
   if (nameEl) nameEl.textContent = skinNames[curSkin] || curSkin;
-  const skinAccentMap = { aurora:'teal', fluent:'blue', arc:'purple', ink:'green', grid:'green', safari:'blue', notion:'lime', linear:'indigo', carbon:'blue', vscode:'blue', github:'gray', nord:'teal', dracula:'purple' };
+  const skinAccentMap = { aurora:'teal', arc:'purple', ink:'green', grid:'green', safari:'blue', notion:'lime' };
   const skinAccent = skinAccentMap[curSkin] || 'green';
   document.querySelectorAll('.accent-dot').forEach(b => b.classList.toggle('active', b.dataset.accent === skinAccent));
-  document.querySelectorAll('#bg-grid .bg-card').forEach(b => b.classList.toggle('active', b.dataset.v === (S.newtabBg || 'plain')));
   document.querySelectorAll('.seg').forEach(seg => {
     const key = seg.dataset.key;
     const type = seg.dataset.type;
@@ -1161,6 +1110,7 @@ async function load() {
 
   applyTheme();
   paintChoice();
+  renderPwList();
   const $ = (id) => document.getElementById(id);
   $('set-newtab').value = S.newtab || 'internal';
   $('set-bmbar').checked = S.showBookmarksBar !== false;
@@ -1172,8 +1122,7 @@ async function load() {
   $('set-contrast').checked = !!S.highContrast;
   $('set-autostart').checked = !!S.autostart;
   $('set-homepage').value = S.homepage || 'trawl://newtab';
-  $('set-btn-ext').checked = S.showExtBtn !== false;
-  $('set-btn-history').checked = S.showHistoryBtn !== false;
+    $('set-btn-history').checked = S.showHistoryBtn !== false;
   $('set-btn-dl').checked = S.showDlBtn !== false;
   // 翻译默认目标语言以「网页翻译」插件的配置为准（不再走 localStorage）
   try {
@@ -1184,8 +1133,6 @@ async function load() {
   renderEngines();
   renderShortcuts();
   fillAiEngine();
-  checkExtensions();
-  renderPwList();
 }
 
 async function persist() {
@@ -1193,7 +1140,7 @@ async function persist() {
   try { localStorage.setItem('trawl-theme', resolvedTheme()); localStorage.setItem('trawl-accent', S.accent || 'green'); } catch {}
   // invoke 返回 Promise：IPC 失败是异步 reject，同步 catch 捕获不到（M9 修复）
   try { await window.__TAURI__.core.invoke('save_settings', { settings: S }); }
-  catch (e) { report('save_settings error: ' + e); }
+  catch (e) { report('save_settings error: ' + e); toast('设置保存失败，请重试：' + String(e && e.message || e)); }
 }
 
 /* ---------- AI 引擎下拉 ---------- */
@@ -1342,39 +1289,6 @@ async function renderDownloads() {
   }
 }
 
-/* ---------- 扩展计数 ---------- */
-async function checkExtensions() {
-  const box = document.getElementById('ext-count');
-  try {
-    const list = await window.__TAURI__.core.invoke('get_extensions');
-    const on = (list || []).filter(x => x.enabled).length;
-    box.textContent = on + ' / ' + (list || []).length + ' 个已启用';
-  } catch { box.textContent = '—'; }
-}
-
-/** 两步确认按钮：不用原生 confirm（会弹「tauri.localhost 显示」的系统框） */
-function armButton(btn, label, action) {
-  let armed = false, timer = null;
-  const reset = () => {
-    armed = false;
-    btn.classList.remove('armed');
-    btn.textContent = label;
-    clearTimeout(timer);
-  };
-  btn.onclick = async () => {
-    if (!armed) {
-      armed = true;
-      btn.classList.add('armed');
-      btn.textContent = '再点一次确认';
-      timer = setTimeout(reset, 4000);
-      return;
-    }
-    reset();
-    await action();
-  };
-  reset();
-}
-
 /* ---------- 事件绑定 ---------- */
 document.querySelectorAll('.theme-card').forEach(b => {
   b.onclick = () => {
@@ -1400,9 +1314,6 @@ document.querySelectorAll('#skin-grid .skin-card').forEach(b => {
 });
 // 其他窗口改了皮肤时，本窗口高亮同步（皮肤本身由 skin.js 的 storage 监听自动应用）
 window.addEventListener('trawl-skin-applied', () => paintChoice());
-document.querySelectorAll('#bg-grid .bg-card').forEach(b => {
-  b.onclick = () => { S.newtabBg = b.dataset.v; paintChoice(); persist(); };
-});
 document.querySelectorAll('.seg').forEach(seg => {
   seg.querySelectorAll('button').forEach(b => {
     b.onclick = () => {
@@ -1429,14 +1340,13 @@ on('set-autostart', async (e) => {
   S.autostart = e.target.checked;
   persist();  // 持久化开关状态（之前漏掉，重启后 UI 回退）
   try { await window.__TAURI__.core.invoke('set_autostart', { enable: S.autostart }); }
-  catch (err) { report('set_autostart error: ' + String(err)); }
+  catch (err) { report('set_autostart error: ' + String(err)); toast('开机自启设置失败：' + String(err && err.message || err)); S.autostart = !S.autostart; e.target.checked = S.autostart; persist(); }
 });
 on('set-homepage', (e) => {
   const v = e.target.value.trim() || 'trawl://newtab';
   S.homepage = v;
   persist();
 });
-on('set-btn-ext', (e) => { S.showExtBtn = e.target.checked; persist(); });
 on('set-btn-history', (e) => { S.showHistoryBtn = e.target.checked; persist(); });
 on('set-btn-dl', (e) => { S.showDlBtn = e.target.checked; persist(); });
 on('set-translate-lang', async (e) => {
@@ -1475,13 +1385,12 @@ document.getElementById('btn-open-data').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data2').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-p').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-s').onclick = () => inv('open_data_dir');
-document.getElementById('btn-goto-kbd').onclick = () => activate('shortcuts');
+document.getElementById('btn-goto-kbd').onclick = () => activate('tabs');
 document.getElementById('btn-incognito').onclick = () => inv('open_standalone_window', { incognito: true });
 document.getElementById('btn-open-groups').onclick = () => {
   // 分组面板是 chrome 侧的浮层，这里用快捷键触发不了，直接切到标签列表面板
   inv('open_tablist');
 };
-document.getElementById('btn-open-ext').onclick = () => inv('open_internal', { page: 'extensions' });
 document.getElementById('btn-default-apps').onclick = () => inv('open_default_apps');
 
 // ---- 删除浏览数据弹窗（Edge 式） ----
@@ -1609,6 +1518,28 @@ const clearDlBoth = async () => {
   try { await window.__TAURI__.core.invoke('clear_downloads'); } catch {}
   renderDownloads();
 };
+// 二次确认按钮：第一次点进入待确认态，4 秒内再点才真正执行
+function armButton(btn, label, action) {
+  let armed = false, timer = null;
+  const reset = () => {
+    armed = false;
+    btn.classList.remove('armed');
+    btn.textContent = label;
+    clearTimeout(timer);
+  };
+  btn.onclick = async () => {
+    if (!armed) {
+      armed = true;
+      btn.classList.add('armed');
+      btn.textContent = '再点一次确认';
+      timer = setTimeout(reset, 4000);
+      return;
+    }
+    reset();
+    await action();
+  };
+  reset();
+}
 armButton(document.getElementById('btn-clear-dl'), '清空记录', clearDlBoth);
 armButton(document.getElementById('btn-clear-dl-top'), '清空记录', clearDlBoth);
 armButton(document.getElementById('btn-reset'), '重置设置', async () => {
@@ -1668,8 +1599,14 @@ document.getElementById('btn-check-update').onclick = async () => {
   btn.disabled = false; btn.textContent = '检查更新';
   paintUpdate(info);
 };
-document.getElementById('upd-now').onclick = () => {
-  if (lastUpdate && lastUpdate.url) inv('open_external', { url: lastUpdate.url });
+document.getElementById('upd-now').onclick = async () => {
+  if (!lastUpdate || !lastUpdate.has_update) return;
+  if (lastUpdate.asset_url) {
+    const ok = await inv('start_update_download');
+    updStatus.textContent = ok ? '更新包已开始下载，可在下载面板查看进度。' : '启动下载失败，请稍后重试。';
+  } else if (lastUpdate.url) {
+    inv('open_external', { url: lastUpdate.url });
+  }
 };
 document.getElementById('upd-later').onclick = () => {
   if (lastUpdate && lastUpdate.latest) inv('skip_update', { version: lastUpdate.latest });
@@ -1677,7 +1614,7 @@ document.getElementById('upd-later').onclick = () => {
   updStatus.textContent = '已跳过 v' + (lastUpdate ? lastUpdate.latest : '') + '，下次启动不再提醒。';
 };
 
-/* ---------- 本机密码管理 ---------- */
+/* ---------- 左侧导航：分节切换 + 深链 ---------- */
 async function renderPwList() {
   const box = document.getElementById('pw-list');
   if (!box) return;
@@ -1712,27 +1649,7 @@ async function renderPwList() {
         showBtn.textContent = '显示';
         return;
       }
-      showBtn.disabled = true;
-      showBtn.textContent = '验证中…';
-      let ok = false;
-      try {
-        const r = await window.__TAURI__.core.invoke('verify_user_consent');
-        ok = r === 'verified';
-        if (r === 'not_available') {
-          ok = await confirmBox(
-            '本机未启用身份验证，无法安全显示密码。\n建议到「设置 → 本机密码管理」配置本机验证。\n\n仍要显示吗？',
-            '需要确认', '仍要显示');
-          if (ok) await window.__TAURI__.core.invoke('pw_confirm_insecure').catch(() => {});
-        }
-      } catch { ok = false; }
-      showBtn.disabled = false;
-      if (!ok) {
-        showBtn.textContent = '验证未通过';
-        report('身份验证未通过，未显示密码');
-        setTimeout(() => { showBtn.textContent = '显示'; }, 1800);
-        return;
-      }
-      // 验证通过后按需取明文（后端校验验证时间戳，列表本身不含密码）
+      // 按用户要求不做本机身份验证，直接取明文（列表本身不含密码）
       let plain;
       try { plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id }); }
       catch (err) {
@@ -1770,24 +1687,6 @@ const openPwBtn = document.getElementById('btn-open-passwords');
 if (openPwBtn) {
   openPwBtn.onclick = () => inv('open_internal', { page: 'passwords' });
 }
-const pwImportBtn = document.getElementById('btn-pw-import');
-if (pwImportBtn) {
-  pwImportBtn.onclick = () => {
-    const form = document.getElementById('pw-import-form');
-    form.style.display = form.style.display === 'none' ? '' : 'none';
-    if (form.style.display !== 'none') document.getElementById('pw-csv-path').focus();
-  };
-  document.getElementById('pw-import-ok').onclick = async () => {
-    const path = document.getElementById('pw-csv-path').value.trim();
-    if (!path) return;
-    const n = await pwInv('pw_import_csv', { path });
-    if (n !== null) {
-      document.getElementById('pw-import-form').style.display = 'none';
-      document.getElementById('pw-csv-path').value = '';
-      renderPwList();
-    }
-  };
-}
 
 function activate(sec) {
   // hash 可被 URL 直接控制，不能拼进 CSS 选择器（含引号/反斜杠会语法错误甚至被注入）；
@@ -1806,7 +1705,6 @@ function activate(sec) {
   item.classList.add('active');
   sec2.classList.add('active');
   if (sec === 'downloads') renderDownloads();
-  if (sec === 'extensions') checkExtensions();
   return true;
 }
 

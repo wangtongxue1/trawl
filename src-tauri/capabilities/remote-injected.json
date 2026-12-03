@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "remote-injected",
-  "description": "注入到远程网页的脚本所需最小权限：页面点击上报、页内翻译。只放行这两条命令给 http(s) 远程标签页，不授予本地能力。",
+  "description": "注入到远程网页的脚本所需权限：页面点击上报、页内翻译、密码自动填充与询问保存。远程页只能查询站点匹配的账号元数据；读取明文/保存密码必须先经本机原生弹窗确认，绝不授予本地文件等能力。",
   "remote": {
     "urls": [
       "https://*",
@@ -22,6 +22,11 @@
   ],
   "permissions": [
     "allow-page-pressed",
-    "allow-translate-text"
+    "allow-translate-text",
+    "allow-pw-match",
+    "allow-pw-request-fill",
+    "allow-pw-request-save",
+    "allow-pw-reveal",
+    "allow-report-favicon"
   ]
 }

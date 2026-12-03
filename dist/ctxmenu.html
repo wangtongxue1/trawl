@@ -73,11 +73,13 @@ body {
 /* 列表项：文件夹 / 书签统一高度 */
 .bm-mode .item { min-height: 38px; padding: 6px 8px; gap: 10px; border-radius: 9px; }
 .bm-mode .item:hover:not(.disabled) { background: color-mix(in srgb, var(--accent) 8%, var(--hover)); }
-/* 首字母色块：书签 favicon 位，柔和圆角 */
+/* 首字母色块：统一柔和色，不再按标题生成五颜六色 */
 .bm-mode .bm-ico {
   width: 20px; height: 20px; min-width: 20px; border-radius: 5px;
   display: flex; align-items: center; justify-content: center;
-  font-size: 10px; font-weight: 700; color: #fff; background: #4285f4;
+  font-size: 10px; font-weight: 700;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg));
 }
 /* 文件夹：简洁线框图标，无彩色底（Edge 风格） */
 .bm-mode .bm-ico.bm-folder-ico {
@@ -180,9 +182,7 @@ function render() {
       } else {
         ico.className = 'bm-ico';
         ico.textContent = it.icon;
-        // 用 label 派生的稳定色，避免所有项同色
-        let hash = 0; for (const ch of it.label) hash = (hash * 31 + ch.charCodeAt(0)) | 0;
-        ico.style.background = `hsl(${Math.abs(hash) % 360} 55% 52%)`;
+        // 统一色由 CSS .bm-ico 控制，不再按标题生成杂色
       }
       el.appendChild(ico);
     }
@@ -240,6 +240,7 @@ function render() {
     card.appendChild(el);
   }
   requestAnimationFrame(() => requestAnimationFrame(fit));
+  card.querySelector('.item:not(.disabled)')?.focus();
 }
 
 async function pick(action) {

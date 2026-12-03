@@ -261,7 +261,7 @@ button, input { font-family: inherit; }
 try {
   const core = window.__TAURI__.core;
   core.invoke('get_settings').then(s => {
-    if (s && (s.theme === 'dark' || (s.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+    if (s && (s.theme === 'dark' || (s.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
       document.documentElement.dataset.theme = 'dark';
     }
     document.documentElement.dataset.accent = (s && s.accent) || 'green';
@@ -856,6 +856,7 @@ function toggleImport() {
 }
 
 let dlTimer = null;
+const dlLast = new Map();
 
 function fmtBytes(n) {
   if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
@@ -904,12 +905,27 @@ async function openDownloads() {
     const fill = document.createElement('i');
     bar.appendChild(fill);
     if (d.state === 'started') {
+      // 速度/剩余时间：两次轮询之间的增量（后端 ts 每次进度更新都会刷新）
+      let speedTxt = '';
+      const prev = dlLast.get(d.id);
+      const nowMs = Date.now();
+      if (prev && prev.received <= d.received && nowMs > prev.at) {
+        const bps = (d.received - prev.received) * 1000 / (nowMs - prev.at);
+        if (bps > 0) {
+          speedTxt = ' · ' + fmtBytes(Math.round(bps)) + '/s';
+          if (d.total > d.received) {
+            const sec = Math.ceil((d.total - d.received) / bps);
+            speedTxt += ' · 剩余 ' + (sec >= 60 ? Math.ceil(sec / 60) + ' 分' : sec + ' 秒');
+          }
+        }
+      }
+      dlLast.set(d.id, { received: d.received, at: nowMs });
       if (d.total > 0) {
         const pct = Math.min(100, Math.round(d.received * 100 / d.total));
-        meta.textContent = pct + '% · ' + fmtBytes(d.received) + '/' + fmtBytes(d.total);
+        meta.textContent = pct + '% · ' + fmtBytes(d.received) + '/' + fmtBytes(d.total) + speedTxt;
         fill.style.width = pct + '%';
       } else {
-        meta.textContent = '下载中 · ' + fmtBytes(d.received);
+        meta.textContent = '下载中 · ' + fmtBytes(d.received) + speedTxt;
         bar.classList.add('indet');
       }
     } else if (d.state === 'done') {
@@ -938,6 +954,40 @@ async function openDownloads() {
           .catch(() => toast('打开文件失败，请检查路径'));
       };
       el.appendChild(extra);
+      const copy = document.createElement('button');
+      copy.className = 'dl-act';
+      copy.textContent = '复制链接';
+      copy.onclick = async (e) => {
+        e.stopPropagation();
+        try { await navigator.clipboard.writeText(d.url); toast('下载链接已复制'); }
+        catch { toast('复制失败，请手动复制'); }
+      };
+      el.appendChild(copy);
+      const del = document.createElement('button');
+      del.className = 'dl-act';
+      del.textContent = '删除记录';
+      del.onclick = async (e) => {
+        e.stopPropagation();
+        try { await invoke('delete_download', { id: d.id }); openDownloads(); }
+        catch { toast('删除失败，请重试'); }
+      };
+      el.appendChild(del);
+      // 应用内下载的更新包：直接给出「安装」按钮
+      if (d.id && String(d.id).startsWith('upd')) {
+        const inst = document.createElement('button');
+        inst.className = 'dl-act';
+        inst.textContent = '安装';
+        inst.onclick = async (e) => {
+          e.stopPropagation();
+          const p = String(d.path || '').toLowerCase();
+          const kind = p.endsWith('.msi') ? 'msi' : p.endsWith('.exe') ? 'nsis' : p.endsWith('.dmg') ? 'dmg' : 'portable';
+          try {
+            const ok = await invoke('install_update', { path: d.path, kind });
+            toast(ok ? '安装程序已启动，请按提示完成' : '请手动打开安装包完成安装');
+          } catch { toast('安装失败，请手动打开安装包'); }
+        };
+        el.appendChild(inst);
+      }
     } else if (d.state === 'started') {
       // 进行中：有任务 id 才能取消（旧记录无 id 时不显示，避免误调）
       if (d.id) {
@@ -975,6 +1025,15 @@ async function openDownloads() {
         };
         el.appendChild(retry);
       }
+      const del2 = document.createElement('button');
+      del2.className = 'dl-act';
+      del2.textContent = '删除记录';
+      del2.onclick = async (e) => {
+        e.stopPropagation();
+        try { await invoke('delete_download', { id: d.id }); openDownloads(); }
+        catch { toast('删除失败，请重试'); }
+      };
+      el.appendChild(del2);
     }
     el.onclick = () => {
       // 失败条目没有本地文件，reveal 必然失败——给反馈而不是静默吞掉
@@ -1019,10 +1078,6 @@ function actions() {
     a.push(['收藏当前页', 'Ctrl+D', () => invoke('toggle_bookmark', { url: active.url, title: active.title })]);
     a.push(['关闭当前标签页', '', () => invoke('close_tab_cmd', { id: active.id })]);
   }
-  if (s.split) {
-    a.push(['切换分屏方向', '', () => invoke('toggle_split_orientation')]);
-    a.push(['退出分屏', 'Esc', () => invoke('exit_split')]);
-  }
   for (const ws of s.workspaces || []) {
     if (ws.id === s.activeWorkspace) continue;
     a.push(['切换工作区：' + ws.name, '', () => invoke('switch_workspace_cmd', { id: ws.id })]);
@@ -1054,7 +1109,7 @@ async function openPalette() {
       el.innerHTML = '<span></span><span class="hint"></span>';
       el.querySelector('span').textContent = it[0];
       el.querySelector('.hint').textContent = it[1] || '';
-      el.onclick = () => { closeOverlay(); it[2](); };
+      el.onclick = () => { it[2](); closeOverlay(); };
       listEl.appendChild(el);
     });
   }
@@ -1071,7 +1126,7 @@ async function openPalette() {
     if (e.key === 'Enter') {
       e.preventDefault();
       const it = paletteItems[paletteIndex];
-      if (it) { closeOverlay(); it[2](); }
+      if (it) { it[2](); closeOverlay(); }
     }
   };
 }

@@ -23,9 +23,11 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, State, WebviewUrl,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, RunEvent, State, Webview, WebviewUrl,
     WindowBuilder, WebviewWindowBuilder,
 };
+#[cfg(desktop)]
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 const HOME_URL: &str = "https://so.qq.com";
 const STATE_FILE: &str = "state.json";
@@ -483,32 +485,30 @@ struct AppState {
     settings: Mutex<Settings>,
     /// 处于阅读模式的标签（label -> true），再点一次退出并刷新页面
     reader_tabs: Mutex<HashMap<String, bool>>,
-    /// 本地扩展 content_scripts 缓存（save_extensions / 启动时重建），
-    /// 页面加载完成时按 match 模式注入，让本地扩展真实生效
-    ext_scripts: Mutex<Vec<LocalExtScript>>,
     /// 已完成首次加载（至少触发过一次页面加载完成事件）的 webview。
     /// 新建的标签 webview 要等这个标记才显示——否则会先闪一帧
     /// WebView2 默认底色（黑屏闪烁的来源），再被页面内容覆盖。
     ready_webviews: Mutex<std::collections::HashSet<String>>,
+    /// 标签 webview 的 LRU 顺序（label，队首最久未用、队尾最近使用）。
+    /// 用于限制同时存活的 WebView2 渲染进程数：标签开多了会内存暴涨卡死，
+    /// 超过上限时回收最久未用的非活动标签 webview（tab 数据保留，切回时懒补建）。
+    webview_lru: Mutex<Vec<String>>,
+    /// 当前实际处于显示状态的 webview label。show_active_tab 用它避免对
+    /// 已显示/已隐藏的 webview 重复调用 show()/hide()——WebView2 子 webview
+    /// 的高频 hide/show 会触发重绘与焦点抖动，表现为黑屏 + 鼠标卡顿。
+    visible_webviews: Mutex<std::collections::HashSet<String>>,
     /// 移动端：打开的标签元信息（url/title），页面状态不保留（单 webview 架构）
     mob_tabs: Mutex<Vec<MobTab>>,
     /// 移动端：当前激活标签 id
     mob_active: Mutex<Option<String>>,
-    /// 最近一次本机身份验证通过的时间戳（秒）。pw_reveal 据此判断是否在有效期内，
-    /// 避免 pw_list 把明文密码一次性下发（安全边界放到后端）。
-    pw_verified_at: Mutex<u64>,
     /// 下载取消令牌：下载 id -> 取消标志。download_cancel 置位，下载线程在读取循环里轮询退出
     cancel_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
     /// 最近关闭的普通标签 (url, title)，最多 20 条，供「重新打开已关闭标签」弹栈使用
     closed_tabs: Mutex<Vec<(String, String)>>,
-}
-
-/// 一个本地扩展解析出的可注入脚本
-#[derive(Clone)]
-struct LocalExtScript {
-    id: String,
-    matches: Vec<String>,
-    js: String,
+    /// 最近一次本机身份验证通过的时间戳（秒）。仅用于远程网页取明文的一次性确认窗口。
+    pw_verified_at: Mutex<u64>,
+    /// 远程网页本次获准读取的密码条目 id。每次确认只放行一条，用完即清除。
+    pw_pending_id: Mutex<Option<String>>,
 }
 
 impl Default for AppState {
@@ -534,13 +534,15 @@ impl Default for AppState {
             last_save: Mutex::new(None),
             settings: Mutex::new(Settings::default()),
             reader_tabs: Mutex::new(HashMap::new()),
-            ext_scripts: Mutex::new(Vec::new()),
             ready_webviews: Mutex::new(std::collections::HashSet::new()),
+            webview_lru: Mutex::new(Vec::new()),
+            visible_webviews: Mutex::new(std::collections::HashSet::new()),
             mob_tabs: Mutex::new(Vec::new()),
             mob_active: Mutex::new(None),
-            pw_verified_at: Mutex::new(0),
             cancel_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            pw_verified_at: Mutex::new(0),
+            pw_pending_id: Mutex::new(None),
         }
     }
 }
@@ -606,11 +608,10 @@ fn webview_data_dir() -> PathBuf {
     data_root().join("webview-data")
 }
 
-/// 本地资源协议根地址（所有平台统一入口）。
-/// Tauri 内部规则（manager::get_app_url）：Windows/Android 是
-/// `http://tauri.localhost/`，macOS/iOS/Linux 是 `tauri://localhost/`。
-/// 之前桌面端硬编码了 http://tauri.localhost，导致 macOS 版 chrome/内容区
-/// 全部无法加载（打开即白屏），必须按平台选择。
+/// 注：WebView2 的 additional_browser_args 保持 wry 默认值，不额外注入第三方
+/// Chromium flag（微软官方明确警告生产环境勿用未文档的 flag，如
+/// --renderer-process-limit，可能随时失效/导致崩溃）。内存治理改用生命周期策略。
+
 fn tauri_origin() -> &'static str {
     if cfg!(any(windows, target_os = "android")) {
         "http://tauri.localhost/"
@@ -660,7 +661,7 @@ fn resolve_input(input: &str, settings: &Settings) -> String {
     if s.is_empty() {
         return HOME_URL.to_string();
     }
-    if s.starts_with("http://") || s.starts_with("https://") {
+    if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("trawl://") {
         return s.to_string();
     }
     if looks_like_host(s) {
@@ -690,7 +691,7 @@ fn resolve_input(input: &str, settings: &Settings) -> String {
 
 #[cfg(desktop)]
 fn content_bounds(state: &AppState) -> tauri::Rect {
-    let (x, y, w, h) = *state.layout.lock().unwrap();
+    let (x, y, w, h) = *state.layout.lock().unwrap_or_else(|e| e.into_inner());
     tauri::Rect {
         position: LogicalPosition::new(x, y).into(),
         size: LogicalSize::new(w, h).into(),
@@ -745,21 +746,21 @@ fn payload_of(state: &AppState) -> StatePayload {
         .count();
     StatePayload {
         tabs,
-        activeTab: state.active_tab.lock().unwrap().clone(),
+        activeTab: state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         workspaces,
-        activeWorkspace: state.active_workspace.lock().unwrap().clone(),
-        glanceOpen: state.glance.lock().unwrap().is_some(),
+        activeWorkspace: state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        glanceOpen: state.glance.lock().unwrap_or_else(|e| e.into_inner()).is_some(),
         split: state
             .split
             .lock()
             .unwrap()
             .as_ref()
             .map(|(a, b)| vec![a.clone(), b.clone()]),
-        splitVertical: *state.split_vertical.lock().unwrap(),
+        splitVertical: *state.split_vertical.lock().unwrap_or_else(|e| e.into_inner()),
         folders,
-        bookmarks: state.bookmarks.lock().unwrap().clone(),
-        bookmarkFolders: state.bookmark_folders.lock().unwrap().clone(),
-        settings: state.settings.lock().unwrap().clone(),
+        bookmarks: state.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        bookmarkFolders: state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        settings: state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         downloading,
     }
 }
@@ -793,7 +794,7 @@ fn start_state_worker(app: AppHandle) {
             // 高频状态变化（跳转、标题变化）节流落盘，异常退出也不丢会话
             let need_save = {
                 let st = app.state::<AppState>();
-                let mut last = st.last_save.lock().unwrap();
+                let mut last = st.last_save.lock().unwrap_or_else(|e| e.into_inner());
                 match *last {
                     Some(t) if t.elapsed() < Duration::from_secs(2) => false,
                     _ => {
@@ -857,8 +858,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         {
             let st = app.state::<AppState>();
-            st.cancel_tokens.lock().unwrap().insert(id.clone(), cancel.clone());
-            let mut list = st.downloads.lock().unwrap();
+            st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), cancel.clone());
+            let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
             list.push(DownloadInfo {
                 url: url.clone(),
                 state: "started".into(),
@@ -879,7 +880,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         // 按 id 定位记录（不再按 url 反查），避免同 URL 并发下载互相覆盖
         let mark = |app: &AppHandle, state: &str, received: u64, total: u64, path: &std::path::Path| {
             let st = app.state::<AppState>();
-            let mut list = st.downloads.lock().unwrap();
+            let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(d) = list.iter_mut().find(|d| d.id == id) {
                 d.state = state.into();
                 d.received = received;
@@ -893,7 +894,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
             let _ = std::fs::remove_file(path);
             {
                 let st = app.state::<AppState>();
-                if let Some(d) = st.downloads.lock().unwrap().iter_mut().find(|d| d.id == id) {
+                if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
                     d.state = "failed".into();
                     d.error = reason.to_string();
                     d.received = 0;
@@ -901,9 +902,9 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
                     d.path = path.display().to_string();
                     d.ts = now_ts();
                 }
-                st.cancel_tokens.lock().unwrap().remove(&id);
+                st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             }
-            debug_log(&format!("下载失败 url={} id={} 原因={}", url, id, reason));
+            debug_log(&format!("下载失败 url={} id={} 原因={}", safe_url(&url), id, reason));
             push_state(app);
         };
 
@@ -915,12 +916,39 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         {
             Ok(c) => c,
             Err(e) => {
-                debug_log(&format!("下载失败 url={} id={} 阶段=client.build code=- 原因=未知错误 详情={}", url, id, e));
+                debug_log(&format!("下载失败 url={} id={} 阶段=client.build code=- 原因=未知错误 详情={}", safe_url(&url), id, e));
                 return fail(&app, "未知错误", &dest);
             }
         };
-        // 裸 GET：不附加 Cookie / Referer（带身份的请求是暂缓项）
-        let mut resp = match client.get(&url).send() {
+        // 从发起下载的标签页会话带上 Cookie / Referer，支持需要登录的直链
+        let (cookie_header, referer) = {
+            let st = app.state::<AppState>();
+            let label = st.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let page_url = label.as_ref().and_then(|id| {
+                st.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|t| &t.id == id).map(|t| t.url.clone())
+            });
+            let wv = label.and_then(|id| app.get_webview(&id));
+            let cookies = match (url.parse::<tauri::Url>(), wv) {
+                (Ok(u), Some(wv)) => wv.cookies_for_url(u).unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let header = cookies
+                .iter()
+                .map(|c| format!("{}={}", c.name(), c.value()))
+                .collect::<Vec<_>>()
+                .join("; ");
+            (header, page_url)
+        };
+        let mut req = client.get(&url);
+        if !cookie_header.is_empty() {
+            req = req.header("Cookie", cookie_header);
+        }
+        if let Some(r) = referer {
+            if r.starts_with("http://") || r.starts_with("https://") {
+                req = req.header("Referer", r);
+            }
+        }
+        let mut resp = match req.send() {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
                 let status = r.status().as_u16();
@@ -930,14 +958,14 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
                     500..=599 => "服务器错误",
                     _ => "未知错误",
                 };
-                debug_log(&format!("下载失败 url={} id={} 阶段=http status={} 原因={}", url, id, status, reason));
+                debug_log(&format!("下载失败 url={} id={} 阶段=http status={} 原因={}", safe_url(&url), id, status, reason));
                 return fail(&app, reason, &dest);
             }
             Err(e) => {
                 let reason = if e.is_timeout() { "超时" }
                     else if e.is_connect() { "连接失败" }
                     else { "未知错误" };
-                debug_log(&format!("下载失败 url={} id={} 阶段=send code={:?} 原因={}", url, id, e.status(), reason));
+                debug_log(&format!("下载失败 url={} id={} 阶段=send code={:?} 原因={}", safe_url(&url), id, e.status(), reason));
                 return fail(&app, reason, &dest);
             }
         };
@@ -948,7 +976,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         let mut file = match std::fs::File::create(&dest) {
             Ok(f) => f,
             Err(e) => {
-                debug_log(&format!("下载失败 url={} id={} 阶段=File::create code={} 原因=写盘失败", url, id, e.raw_os_error().unwrap_or(-1)));
+                debug_log(&format!("下载失败 url={} id={} 阶段=File::create code={} 原因=写盘失败", safe_url(&url), id, e.raw_os_error().unwrap_or(-1)));
                 return fail(&app, "写盘失败", &dest);
             }
         };
@@ -959,14 +987,14 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         loop {
             // 取消令牌：download_cancel 置位后尽快退出并清理半成品
             if cancel.load(Ordering::Relaxed) {
-                debug_log(&format!("下载已取消 url={} id={}", url, id));
+                debug_log(&format!("下载已取消 url={} id={}", safe_url(&url), id));
                 return fail(&app, "已取消", &dest);
             }
             match resp.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     if let Err(e) = file.write_all(&buf[..n]) {
-                        debug_log(&format!("下载失败 url={} id={} 阶段=write_all code={} 原因=写盘失败", url, id, e.raw_os_error().unwrap_or(-1)));
+                        debug_log(&format!("下载失败 url={} id={} 阶段=write_all code={} 原因=写盘失败", safe_url(&url), id, e.raw_os_error().unwrap_or(-1)));
                         return fail(&app, "写盘失败", &dest);
                     }
                     received += n as u64;
@@ -978,7 +1006,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
                 }
                 Err(e) => {
                     let reason = if e.kind() == std::io::ErrorKind::TimedOut { "超时" } else { "未知错误" };
-                    debug_log(&format!("下载失败 url={} id={} 阶段=read code={} 原因={}", url, id, e.raw_os_error().unwrap_or(-1), reason));
+                    debug_log(&format!("下载失败 url={} id={} 阶段=read code={} 原因={}", safe_url(&url), id, e.raw_os_error().unwrap_or(-1), reason));
                     return fail(&app, reason, &dest);
                 }
             }
@@ -987,9 +1015,9 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
         // total == 0 表示服务器未给出长度（如 chunked），正常读到 EOF 即成功
         if total == 0 || received >= total {
             mark(&app, "done", received, total, &dest);
-            app.state::<AppState>().cancel_tokens.lock().unwrap().remove(&id);
+            app.state::<AppState>().cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         } else {
-            debug_log(&format!("下载失败 url={} id={} 阶段=length total={} received={} 原因=内容不完整", url, id, total, received));
+            debug_log(&format!("下载失败 url={} id={} 阶段=length total={} received={} 原因=内容不完整", safe_url(&url), id, total, received));
             return fail(&app, "内容不完整", &dest);
         }
         push_state(&app);
@@ -1000,7 +1028,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf) {
 
 fn record_history(state: &AppState, url: &str, title: &str) {
     if url.starts_with("http") {
-        let mut h = state.history.lock().unwrap();
+        let mut h = state.history.lock().unwrap_or_else(|e| e.into_inner());
         if h.last().map(|e| e.url == url).unwrap_or(false) {
             if let Some(e) = h.last_mut() {
                 e.title = title.to_string();
@@ -1021,7 +1049,7 @@ fn record_history(state: &AppState, url: &str, title: &str) {
 }
 
 fn save_bookmarks(state: &AppState) {
-    let bookmarks = state.bookmarks.lock().unwrap().clone();
+    let bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&bookmarks) {
         if let Err(e) = write_atomic(&data_root().join(BOOKMARKS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
@@ -1029,7 +1057,7 @@ fn save_bookmarks(state: &AppState) {
 
 /// 保存书签文件夹路径列表（独立文件，兼容老数据）
 fn save_bookmark_folders(state: &AppState) {
-    let folders = state.bookmark_folders.lock().unwrap().clone();
+    let folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&folders) {
         if let Err(e) = write_atomic(&data_root().join(BOOKMARK_FOLDERS_FILE), &json) {
             debug_log(&format!("写书签文件夹失败: {}", e));
@@ -1051,7 +1079,7 @@ fn folders_from_bookmarks(bookmarks: &[Bookmark]) -> Vec<String> {
 }
 
 fn save_history(state: &AppState) {
-    let history = state.history.lock().unwrap().clone();
+    let history = state.history.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&history) {
         if let Err(e) = write_atomic(&data_root().join(HISTORY_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
@@ -1141,10 +1169,10 @@ fn load_json_list<T: for<'de> Deserialize<'de>>(file: &str) -> Option<Vec<T>> {
 /// 计算某个标签页当前的显示区域：分屏时按比例取半幅，否则全幅
 #[cfg(desktop)]
 fn bounds_for_tab(state: &AppState, tab_id: &str, active: &Option<String>) -> tauri::Rect {
-    let (x, y, w, h) = *state.layout.lock().unwrap();
-    let split = state.split.lock().unwrap().clone();
-    let vertical = *state.split_vertical.lock().unwrap();
-    let ratio = state.split_ratio.lock().unwrap().clone();
+    let (x, y, w, h) = *state.layout.lock().unwrap_or_else(|e| e.into_inner());
+    let split = state.split.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let vertical = *state.split_vertical.lock().unwrap_or_else(|e| e.into_inner());
+    let ratio = state.split_ratio.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let is_left = split.as_ref().map(|(a, _)| a == tab_id).unwrap_or(false);
     let is_right = split.as_ref().map(|(_, b)| b == tab_id).unwrap_or(false);
     let active_in_split = active
@@ -1200,6 +1228,12 @@ fn emit_shortcut(app: AppHandle, what: String) {
     });
 }
 
+/// 日志记录 URL 时去掉查询串与片段，避免把预签名地址/临时令牌写进 debug.log
+fn safe_url(url: &str) -> String {
+    let s = url.split('#').next().unwrap_or(url);
+    s.split('?').next().unwrap_or(s).to_string()
+}
+
 fn debug_log(msg: &str) {
     use std::io::Write;
     let file = data_root().join("debug.log");
@@ -1231,7 +1265,6 @@ fn webview_url(url: &str) -> Result<WebviewUrl, String> {
     }
     match url {
         "trawl://newtab" => versioned_url("newtab.html").parse().map(WebviewUrl::External).map_err(|e| format!("{:?}", e)),
-        "trawl://extensions" => versioned_url("extensions.html").parse().map(WebviewUrl::External).map_err(|e| format!("{:?}", e)),
         "trawl://passwords" => versioned_url("passwords.html").parse().map(WebviewUrl::External).map_err(|e| format!("{:?}", e)),
         _ => url
             .parse::<tauri::Url>()
@@ -1317,7 +1350,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     // 底色跟主题走：加载间隙露出的是这层底色而不是 WebView2 默认黑/白
     let bg = {
         let st = app.state::<AppState>();
-        let dark = st.settings.lock().unwrap().theme == "dark";
+        let dark = st.settings.lock().unwrap_or_else(|e| e.into_inner()).theme == "dark";
         if dark {
             tauri::window::Color(0x15, 0x18, 0x1c, 0xff)
         } else {
@@ -1334,9 +1367,16 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
         let lid = wv.label().to_string();
         {
             let st = app2.state::<AppState>();
-            let mut tabs = st.tabs.lock().unwrap();
+            let mut tabs = st.tabs.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = tabs.iter_mut().find(|t| t.id == lid) {
-                if !t.url.starts_with("trawl://") {
+                // 不能用 t.url 是否 trawl:// 来判断内部页：从首页(trawl://newtab)
+                // 导航到外部网页时，标题事件常早于 on_page_load 更新 url，
+                // 此时 t.url 还是 trawl:// 导致标题更新被跳过，标签卡在"首页"。
+                // 改为按标题本身判断：内部页的 document.title 是已知固定值，跳过即可；
+                // 外部网页标题照常更新。
+                let internal_title = title == "新标签页" || title == "设置"
+                    || title == "密码管理工具" || title == "Trawl";
+                if !internal_title {
                     t.title = title;
                 }
             }
@@ -1357,7 +1397,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
         let mut record: Option<(String, String)> = None;
         {
             let st = app_pl.state::<AppState>();
-            let mut tabs = st.tabs.lock().unwrap();
+            let mut tabs = st.tabs.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(t) = tabs.iter_mut().find(|t| t.id == lid) {
                 t.loading = started;
                 if is_http && !is_internal_page {
@@ -1372,16 +1412,14 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
             let st = app_pl.state::<AppState>();
             record_history(&st, &u, &ti);
         }
-        // 本地扩展 content_scripts：页面加载完成后按 match 模式注入
         if !started {
-            inject_local_extensions(&app_pl, &lid, &real_url);
             // 首次加载完成才允许显示（黑屏闪烁修复）：把 webview 标记为就绪
             // 并立即按当前布局定位显示。is_internal_page 等内置页同样走这里。
             {
                 let st = app_pl.state::<AppState>();
-                let newly = st.ready_webviews.lock().unwrap().insert(lid.clone());
+                let newly = st.ready_webviews.lock().unwrap_or_else(|e| e.into_inner()).insert(lid.clone());
                 if newly {
-                    let active = st.active_tab.lock().unwrap().as_deref() == Some(lid.as_str());
+                    let active = st.active_tab.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(lid.as_str());
                     if active {
                         show_active_tab(&app_pl, &st);
                     }
@@ -1400,7 +1438,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(40));
             let st = app2.state::<AppState>();
-            let ws = st.active_workspace.lock().unwrap().clone();
+            let ws = st.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let _ = create_tab(&app2, &st, target, ws, true);
         });
         NewWindowResponse::Deny
@@ -1425,12 +1463,12 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     });
 
     let window = app.get_window("main").ok_or("主窗口不存在")?;
-    let (x, y, w, h) = { *app.state::<AppState>().layout.lock().unwrap() };
+    let (x, y, w, h) = { *app.state::<AppState>().layout.lock().unwrap_or_else(|e| e.into_inner()) };
     window
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
         .map_err(|e| format!("创建标签页失败: {}", e))?;
     // webview 重建后 bounds 缓存失效，必须让 show_active_tab 重新定位
-    app.state::<AppState>().bounds_cache.lock().unwrap().remove(&label);
+    app.state::<AppState>().bounds_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&label);
     // 先隐藏，交给 show_active_tab 在正确位置显示，避免所有标签同时闪一下
     if let Some(wv) = app.get_webview(&label) {
         let _ = wv.hide();
@@ -1445,8 +1483,8 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
 
 /// 当前需要显示的标签（活动标签 + 分屏伙伴）
 fn want_visible(state: &AppState) -> Vec<String> {
-    let active = state.active_tab.lock().unwrap().clone();
-    let split = state.split.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let split = state.split.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut want: Vec<String> = Vec::new();
     if let Some(a) = active {
         want.push(a);
@@ -1505,12 +1543,67 @@ fn refresh_view(app: &AppHandle) {
     });
 }
 
+/// 回收超限的标签 webview，限制同时存活的 WebView2 渲染进程数。
+/// 标签开多了（十几个）会有十几个常驻渲染进程，内存暴涨导致卡死。
+/// 策略：保留最近使用的 MAX 个，其余非活动标签 webview 关闭（tab 数据保留，
+/// 切回时 spawn_missing_webviews 自动补建）。活动/分屏/固定标签永不回收。
+#[cfg(desktop)]
+const MAX_LIVE_TAB_WEBVIEWS: usize = 8;
+
+#[cfg(desktop)]
+fn prune_tab_webviews(app: &AppHandle, state: &AppState) {
+    // 统计当前存活的标签 webview（排除 chrome / 浮层）
+    let live: Vec<String> = {
+        let tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
+        tabs.iter()
+            .filter(|t| app.get_webview(&t.id).is_some())
+            .map(|t| t.id.clone())
+            .collect()
+    };
+    if live.len() <= MAX_LIVE_TAB_WEBVIEWS {
+        return;
+    }
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let split_ids = state.split.lock().unwrap_or_else(|e| e.into_inner()).clone()
+        .map(|(a, b)| vec![a, b]).unwrap_or_default();
+    let pinned: Vec<String> = {
+        let tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
+        tabs.iter().filter(|t| t.pinned).map(|t| t.id.clone()).collect()
+    };
+    let lru = state.webview_lru.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    // 会话恢复后 LRU 为空（本次启动还没记录过访问）。此时用 tab 在列表中的位置兜底：
+    // 越靠后越可能是新开/不常用的，优先回收；避免 position 全为 0 导致回收顺序随机。
+    let tab_order: Vec<String> = state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|t| t.id.clone()).collect();
+
+    // 候选 = 存活 - 活动 - 分屏 - 固定，按 LRU 顺序（队首最旧）排序
+    let over = live.len().saturating_sub(MAX_LIVE_TAB_WEBVIEWS);
+    let mut candidates: Vec<String> = live.into_iter()
+        .filter(|id| Some(id) != active.as_ref() && !split_ids.contains(id) && !pinned.contains(id))
+        .collect();
+    candidates.sort_by_key(|id| {
+        // 有 LRU 记录用 LRU；没有则用 tab 在列表里的索引（越靠后索引越大 = 越该回收）
+        if lru.is_empty() {
+            tab_order.iter().position(|x| x == id).unwrap_or(0)
+        } else {
+            lru.iter().position(|x| x == id).unwrap_or(usize::MAX)
+        }
+    });
+    let to_close: Vec<String> = candidates.into_iter().take(over).collect();
+    if to_close.is_empty() { return; }
+    debug_log(&format!("prune tab webviews: closing {} (live over {})", to_close.len(), MAX_LIVE_TAB_WEBVIEWS));
+    for id in to_close {
+        state.ready_webviews.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        state.bounds_cache.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+        close_webview_later(app, id);
+    }
+}
+
 /// 纯定位：不动 webview 的创建，主线程可以放心调用（如窗口 resize、layout 上报）
 #[cfg(desktop)]
 fn show_active_tab(app: &AppHandle, state: &AppState) {
-    let active = state.active_tab.lock().unwrap().clone();
-    let active_ws = state.active_workspace.lock().unwrap().clone();
-    let split = state.split.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let active_ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let split = state.split.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let split_ids: Vec<String> = split
         .as_ref()
         .map(|(a, b)| vec![a.clone(), b.clone()])
@@ -1532,30 +1625,49 @@ fn show_active_tab(app: &AppHandle, state: &AppState) {
         let is_active = active.as_deref() == Some(id.as_str()) && ws == active_ws;
         let is_partner = active_in_split && split_ids.iter().any(|x| x == &id) && ws == active_ws;
         if is_active || is_partner {
+            // 更新 LRU：活动/分屏标签移到队尾（最近使用）
+            {
+                let mut lru = state.webview_lru.lock().unwrap_or_else(|e| e.into_inner());
+                lru.retain(|x| x != &id);
+                lru.push(id.clone());
+            }
             // 只显示已完成首次加载的 webview：新创建的 webview 在页面画出第一帧
             // 之前先保持隐藏（ready_webviews），避免黑屏/白屏闪烁。
-            let ready = state.ready_webviews.lock().unwrap().contains(&id);
+            let ready = state.ready_webviews.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+            if !ready {
+                // 诊断：活动标签因未就绪而保持隐藏——若长期不 ready，就是黑屏根因
+                debug_log(&format!("[BLACKSCREEN] active tab not ready, hidden: {}", id));
+            }
             if ready {
                 // 先定位再显示，避免从旧位置闪到新位置。
                 // 关键：仅在 bounds 真变化时 set_bounds——WebView2 重设即使坐标相同也会重绘，
                 // 数据类 state 事件会频繁走到这里，不设防就表现为「每次点击页面跳一下」。
                 let bounds = bounds_for_tab(state, &id, &active);
                 let changed = {
-                    let mut cache = state.bounds_cache.lock().unwrap();
+                    let mut cache = state.bounds_cache.lock().unwrap_or_else(|e| e.into_inner());
                     match cache.get(&id) {
                         Some(prev) if prev.position == bounds.position && prev.size == bounds.size => false,
                         _ => { cache.insert(id.clone(), bounds.clone()); true }
                     }
                 };
                 if changed { let _ = wv.set_bounds(bounds); }
-                let _ = wv.show();
+                // 只对"当前未显示"的 webview 调 show()，避免重复显示触发重绘/焦点抖动
+                let was_visible = state.visible_webviews.lock().unwrap_or_else(|e| e.into_inner()).contains(&id);
+                if !was_visible {
+                    let _ = wv.show();
+                    state.visible_webviews.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+                }
             }
         } else {
-            let _ = wv.hide();
+            // 只对"当前显示中"的 webview 调 hide()，重复的 hide 是黑屏/卡鼠标的元凶
+            let was_visible = state.visible_webviews.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            if was_visible {
+                let _ = wv.hide();
+            }
         }
     }
 
-    let glance = state.glance.lock().unwrap().clone();
+    let glance = state.glance.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(glabel) = glance {
         if let Some(gwv) = app.get_webview(&glabel) {
             let b = match &active {
@@ -1566,6 +1678,8 @@ fn show_active_tab(app: &AppHandle, state: &AppState) {
             let _ = gwv.show();
         }
     }
+    // 标签过多时回收最久未用的非活动 webview，防止 WebView2 进程堆积卡死
+    prune_tab_webviews(app, state);
 }
 
 #[cfg(desktop)]
@@ -1579,8 +1693,6 @@ fn create_tab(
     let id = gen_id("tab");
     let title = if url.starts_with("trawl://settings") {
         "设置".to_string()
-    } else if url == "trawl://extensions" {
-        "扩展程序".to_string()
     } else if url == "trawl://passwords" {
         "密码管理工具".to_string()
     } else if url.starts_with("trawl://") {
@@ -1588,7 +1700,7 @@ fn create_tab(
     } else {
         "加载中…".to_string()
     };
-    state.tabs.lock().unwrap().push(Tab {
+    state.tabs.lock().unwrap_or_else(|e| e.into_inner()).push(Tab {
         id: id.clone(),
         workspace_id: ws_id,
         url,
@@ -1600,7 +1712,7 @@ fn create_tab(
     });
 
     if activate {
-        *state.active_tab.lock().unwrap() = Some(id.clone());
+        *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
         // webview 懒创建，且必须离开当前线程（可能在主线程/命令线程上）
         refresh_view(app);
     }
@@ -1612,9 +1724,9 @@ fn create_tab(
 fn close_tab(app: &AppHandle, id: &str) {
     let state = app.state::<AppState>();
     // 关标签后的继任者由设置决定：右侧 / 左侧 / 新标签页
-    let behavior = state.settings.lock().unwrap().close_tab_behavior.clone();
-    let active_ws = state.active_workspace.lock().unwrap().clone();
-    let mut tabs = state.tabs.lock().unwrap();
+    let behavior = state.settings.lock().unwrap_or_else(|e| e.into_inner()).close_tab_behavior.clone();
+    let active_ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
     let mut removed: Option<String> = None;
     // 最近关闭的普通标签 (url, title)，用于「重新打开已关闭标签」
     let mut closed: Option<(String, String)> = None;
@@ -1649,7 +1761,7 @@ fn close_tab(app: &AppHandle, id: &str) {
     drop(tabs);
     // 压入「最近关闭」栈，最多保留 20 条
     if let Some((url, title)) = closed {
-        let mut stack = state.closed_tabs.lock().unwrap();
+        let mut stack = state.closed_tabs.lock().unwrap_or_else(|e| e.into_inner());
         stack.push((url, title));
         if stack.len() > 20 {
             let excess = stack.len() - 20;
@@ -1660,7 +1772,7 @@ fn close_tab(app: &AppHandle, id: &str) {
         close_webview_later(app, label);
     }
 
-    let mut split = state.split.lock().unwrap();
+    let mut split = state.split.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((a, b)) = split.as_ref() {
         if a == id || b == id {
             *split = None;
@@ -1668,16 +1780,16 @@ fn close_tab(app: &AppHandle, id: &str) {
     }
     drop(split);
 
-    let need_switch = state.active_tab.lock().unwrap().as_deref() == Some(id);
+    let need_switch = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id);
     if need_switch {
-        *state.active_tab.lock().unwrap() = None;
+        *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = None;
         if let Some(next_id) = neighbor {
-            *state.active_tab.lock().unwrap() = Some(next_id);
+            *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(next_id);
         } else if behavior == "newtab" {
             let _ = create_tab(app, &state, "trawl://newtab".to_string(), active_ws.clone(), true);
         } else {
             let url = {
-                let s = state.settings.lock().unwrap();
+                let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
                 default_newtab_url(&s)
             };
             let _ = create_tab(app, &state, url, active_ws.clone(), true);
@@ -1690,10 +1802,10 @@ fn close_tab(app: &AppHandle, id: &str) {
 #[cfg(desktop)]
 fn switch_workspace(app: &AppHandle, id: &str) {
     let state = app.state::<AppState>();
-    if !state.workspaces.lock().unwrap().iter().any(|w| w.id == id) {
+    if !state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|w| w.id == id) {
         return;
     }
-    *state.active_workspace.lock().unwrap() = id.to_string();
+    *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) = id.to_string();
     let last = state
         .tabs
         .lock()
@@ -1704,13 +1816,13 @@ fn switch_workspace(app: &AppHandle, id: &str) {
         .map(|t| t.id.clone());
     match last {
         Some(tid) => {
-            *state.active_tab.lock().unwrap() = Some(tid);
+            *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(tid);
             refresh_view(app);
             push_state(app);
         }
         None => {
             let url = {
-                let s = state.settings.lock().unwrap();
+                let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
                 default_newtab_url(&s)
             };
             let _ = create_tab(app, &state, url, id.to_string(), true);
@@ -1727,19 +1839,19 @@ fn initial_state(state: State<'_, AppState>) -> StatePayload {
 
 #[tauri::command]
 #[cfg(desktop)]
-fn new_tab(app: AppHandle) {
+fn new_tab(app: AppHandle, after: Option<String>) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
-    let (use_internal, after) = {
-        let s = state.settings.lock().unwrap();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let (use_internal, after_setting) = {
+        let s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         (s.newtab == "internal", s.new_tab_position == "after")
     };
     let url = if use_internal { "trawl://newtab".to_string() } else { HOME_URL.to_string() };
-    // 记住插入基准：create_tab 会把新标签挂到末尾，之后按设置挪到当前标签后面
-    let prev = if after { state.active_tab.lock().unwrap().clone() } else { None };
+    // 右键「在右侧新建标签页」显式传 after；否则跟随设置
+    let prev = if after.is_some() { after } else if after_setting { state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { None };
     let Ok(id) = create_tab(&app, &state, url, ws, true) else { return };
     if let Some(prev_id) = prev {
-        let mut tabs = state.tabs.lock().unwrap();
+        let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = tabs.iter().position(|t| t.id == prev_id) {
             if let Some(cur) = tabs.iter().position(|t| t.id == id) {
                 let t = tabs.remove(cur);
@@ -1768,112 +1880,338 @@ const PAGE_BRIDGE: &str = r#"
     try { window.__TAURI_INTERNALS__.invoke('page_pressed'); } catch (e) {}
   }, true);
 
-  // ---- 密码自动填充：检测登录表单输入框，网页内直接显示候选浮层 ----
-  // 用 initialization_script 注入，不受页面 CSP 限制；浮层是页面内 DOM，定位天然准确。
-  var pwLast = 0, pwPanel = null, pwCands = [], pwActiveField = null;
+  // ---- 密码助手（Edge 式）：自动填充 + 询问保存 ----
+  // 注入脚本，不受页面 CSP 限制；所有浮层是页面内 DOM，定位天然准确。
+  var pwInv = function (cmd, args) {
+    try { return window.__TAURI_INTERNALS__.invoke(cmd, args || {}); }
+    catch (e) { return Promise.reject(e); }
+  };
+  var pwPanel = null, pwSaveBar = null, pwCands = [], pwActiveField = null;
+  var pwLastFocus = {}, pwOfferedKey = '';
+
   function fieldKind(el) {
     if (!el || el.tagName !== 'INPUT') return '';
     var type = (el.type || 'text').toLowerCase();
-    if (type === 'password') return 'password';
     var hint = ((el.name || '') + ' ' + (el.id || '') + ' ' + (el.getAttribute('autocomplete') || '') + ' ' + (el.placeholder || '')).toLowerCase();
-    if (/user|login|account|email|uname|用户名|账号|邮箱/.test(hint)) return 'username';
+    // 密码框：type=password，或 text 框但名字/占位符像密码（国内后台常见自定义密码框）
+    var pwCn = '密' + '码';
+    if (type === 'password' || /pass(word)?|pwd/.test(hint) || hint.indexOf(pwCn) >= 0) return 'password';
+    if (/user|login|account|email|uname|username|用户名|账号|邮箱/.test(hint)) return 'username';
     return '';
   }
-  function closePwPanel() {
-    if (pwPanel) { pwPanel.remove(); pwPanel = null; }
-  }
-  function showPwPanel(el) {
-    closePwPanel();
-    pwActiveField = el;
-    var inv = window.__TAURI_INTERNALS__.invoke;
-    inv('pw_match', { host: location.hostname }).then(function (list) {
-      if (!list || !list.length) return;
-      pwCands = list;
-      var panel = document.createElement('div');
-      panel.id = '__trawl_pw_panel';
-      panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:220px;max-width:320px;background:#fff;color:#1f2329;border:1px solid #e3e7eb;border-radius:10px;box-shadow:0 8px 28px rgba(0,0,0,.18);padding:6px;font:13px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;user-select:none';
-      var head = document.createElement('div');
-      head.textContent = '元搜 · 已保存的账号';
-      head.style.cssText = 'padding:5px 8px 7px;font-size:11px;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:4px';
-      panel.appendChild(head);
-      list.forEach(function (c) {
-        var row = document.createElement('div');
-        row.style.cssText = 'display:flex;align-items:center;gap:8px;padding:8px;border-radius:7px;cursor:pointer';
-        row.onmouseenter = function(){ row.style.background='#f2f6f4'; };
-        row.onmouseleave = function(){ row.style.background=''; };
-        var ico = document.createElement('span');
-        ico.textContent = (c.username || '?').charAt(0).toUpperCase();
-        ico.style.cssText = 'width:26px;height:26px;min-width:26px;border-radius:7px;background:#10b981;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:12px';
-        var txt = document.createElement('span');
-        txt.style.cssText = 'min-width:0;overflow:hidden';
-        var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
-        u.style.cssText = 'font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        var s = document.createElement('div'); s.textContent = c.site;
-        s.style.cssText = 'font-size:10px;color:#98a2b3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-        txt.appendChild(u); txt.appendChild(s);
-        row.appendChild(ico); row.appendChild(txt);
-        row.onclick = function () { fillCredential(c, el); };
-        panel.appendChild(row);
-      });
-      document.body.appendChild(panel);
-      pwPanel = panel;
-      // 定位：输入框下方，右对齐不超出视口
-      var r = el.getBoundingClientRect();
-      var left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 12);
-      var top = r.bottom + window.scrollY + 4;
-      panel.style.left = Math.max(8, left) + 'px';
-      panel.style.top = top + 'px';
-    }).catch(function () {});
-  }
-  function fillCredential(c, field) {
-    var inv = window.__TAURI_INTERNALS__.invoke;
-    // 取明文前处理验证：用户关了验证走 confirm_insecure，否则先试 reveal，失败再触发系统验证
-    function reveal() {
-      return inv('pw_reveal', { id: c.id }).catch(function (err) {
-        var needVerify = localStorage.getItem('trawl-pw-verify') !== '0';
-        if (!needVerify) return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
-        return inv('verify_user_consent').then(function (r) {
-          if (r === 'verified') return inv('pw_reveal', { id: c.id });
-          if (r === 'not_available') {
-            if (window.confirm('本机未配置 Windows Hello / PIN。\n仍要自动填入密码吗？')) {
-              return inv('pw_confirm_insecure').then(function(){ return inv('pw_reveal', { id: c.id }); });
-            }
-          }
-          throw err;
-        });
-      });
-    }
-    reveal().then(function (plain) {
-      // 找到同表单里的用户名框和密码框
-      var form = field.closest('form') || document;
-      var userEl = form.querySelector('input[type=text][autocomplete*=username],input[type=text][name*=user],input[type=email],input[id*=user],input[id*=login]');
-      var pwEl = form.querySelector('input[type=password]');
-      function setVal(input, val) {
-        if (!input) return;
-        var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(input, val);
-        input.dispatchEvent(new Event('input', { bubbles: true }));
-        input.dispatchEvent(new Event('change', { bubbles: true }));
+  function findFields(el) {
+    // GIC 这类 SPA 账号框和密码框常不在同一个 form（甚至一个无 form），
+    // 只在 form 内找会漏掉密码框，导致密码被填进账号框、要点第二次。
+    // 先在 form 内找，缺哪个就回退到全 document 补齐。
+    var form = el.closest ? el.closest('form') : null;
+    var root = form || document;
+    var all = root.querySelectorAll('input');
+    var pw = null, user = null;
+    var zhUser = '账号', zhName = '用户名';
+    var zhLogin = '登录';
+    for (var i = 0; i < all.length; i++) {
+      var inp = all[i], t = (inp.type || 'text').toLowerCase();
+      if (t === 'password' && !pw) pw = inp;
+      // 账号框：name/id/autocomplete/placeholder 任一像账号即可（GIC 等只有 placeholder）
+      var hint = ((inp.name || '') + ' ' + (inp.id || '') + ' ' +
+                  (inp.getAttribute('autocomplete') || '') + ' ' + (inp.placeholder || '')).toLowerCase();
+      if (!user && (t === 'email' || /user|login|account|uname|username/.test(hint) ||
+          hint.indexOf(zhUser) >= 0 || hint.indexOf(zhName) >= 0 || hint.indexOf(zhLogin) >= 0)) {
+        if (t !== 'password' && t !== 'hidden' && t !== 'submit' && t !== 'checkbox') user = inp;
       }
-      if (userEl) setVal(userEl, c.username || '');
-      if (pwEl) setVal(pwEl, plain);
+    }
+    // 兜底：还没认出账号框，取密码框之前最近的一个可见文本输入框
+    if (!user && pw) {
+      var idx = Array.prototype.indexOf.call(all, pw);
+      for (var k = idx - 1; k >= 0 && k >= idx - 6; k--) {
+        var ct = (all[k].type || 'text').toLowerCase();
+        if ((ct === 'text' || ct === 'email' || ct === 'tel') && all[k].offsetParent !== null) {
+          user = all[k]; break;
+        }
+      }
+    }
+    // 关键兜底：form 内没找全（跨 form / 无 form 的 SPA），回退到全 document 补齐。
+    // 避免密码填进账号框或只填了一半，表现为"点一次不生效、要点两次"。
+    if ((!pw || !user) && form) {
+      var docAll = document.querySelectorAll('input');
+      for (var m = 0; m < docAll.length; m++) {
+        var dinp = docAll[m], dt = (dinp.type || 'text').toLowerCase();
+        if (dt === 'password' && !pw && dinp.offsetParent !== null) pw = dinp;
+        var dhint = ((dinp.name || '') + ' ' + (dinp.id || '') + ' ' +
+                     (dinp.getAttribute('autocomplete') || '') + ' ' + (dinp.placeholder || '')).toLowerCase();
+        if (!user && dt !== 'password' && dt !== 'hidden' && dt !== 'submit' && dt !== 'checkbox'
+            && dinp.offsetParent !== null &&
+            (dt === 'email' || /user|login|account|uname|username/.test(dhint) ||
+             dhint.indexOf(zhUser) >= 0 || dhint.indexOf(zhName) >= 0 || dhint.indexOf(zhLogin) >= 0)) {
+          user = dinp;
+        }
+      }
+      if (!user && pw) {
+        var didx = Array.prototype.indexOf.call(docAll, pw);
+        for (var n = didx - 1; n >= 0 && n >= didx - 6; n--) {
+          var dct = (docAll[n].type || 'text').toLowerCase();
+          if ((dct === 'text' || dct === 'email' || dct === 'tel') && docAll[n].offsetParent !== null) {
+            user = docAll[n]; break;
+          }
+        }
+      }
+    }
+    return { pw: pw, user: user };
+  }
+  function closePwPanel() { if (pwPanel) { pwPanel.remove(); pwPanel = null; } }
+  function closeSaveBar() { if (pwSaveBar) { pwSaveBar.remove(); pwSaveBar = null; } }
+
+  function setVal(input, val) {
+    if (!input) return;
+    try {
+      var setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+      setter.call(input, val);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    } catch (e) { input.value = val; }
+  }
+
+  // 取明文必须先经本机原生弹窗确认；远程页拿不到列表，也无法自行放行。
+  function revealWithVerify(id, username) {
+    return pwInv('pw_request_fill', { id: id, site: location.hostname, username: username || '' })
+      .then(function (ok) {
+        if (!ok) throw new Error('已取消填充');
+        return pwInv('pw_reveal', { id: id });
+      });
+  }
+
+  function fillCredential(c, field) {
+    var f = findFields(field);
+    revealWithVerify(c.id, c.username).then(function (plain) {
+      if (f.user) setVal(f.user, c.username || '');
+      if (f.pw) setVal(f.pw, plain);
       else setVal(field, plain);
       closePwPanel();
-    }).catch(function () { closePwPanel(); });
+    }).catch(function (err) {
+      // 验证失败/取消：浮层里给可见反馈，不再静默消失
+      var msg = '填入失败：' + (String(err && err.message || err || '需要本机验证'));
+      showPwHint(field, msg);
+    });
   }
-  function reportPwField(el) {
-    var kind = fieldKind(el);
-    if (!kind) return;
+
+  // 在输入框附近显示一条短提示（验证失败 / 无保存账号）
+  function showPwHint(el, text) {
+    closePwPanel();
+    var tip = document.createElement('div');
+    tip.id = '__trawl_pw_panel';
+    tip.style.cssText = 'position:absolute;z-index:2147483647;max-width:300px;background:#fff;color:#b42318;border:1px solid #f3c6c0;border-radius:9px;box-shadow:0 8px 24px rgba(0,0,0,.14);padding:9px 12px;font:12px/1.5 -apple-system,"Segoe UI",sans-serif';
+    tip.textContent = text;
+    document.body.appendChild(tip);
+    pwPanel = tip;
+    var r = el.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 310)) + 'px';
+    tip.style.top = (r.bottom + window.scrollY + 4) + 'px';
+    setTimeout(function () { if (pwPanel === tip) closePwPanel(); }, 3200);
+  }
+
+  // 聚焦登录框：始终弹候选列表（含单个账号），让用户看到并点击填入
+  function handleFocus(el) {
+    closeSaveBar();
     var now = Date.now();
-    if (now - pwLast < 400) return;
-    pwLast = now;
-    showPwPanel(el);
+    var fieldKey = el.name || el.id || (el.type || 'text');
+    if (now - (pwLastFocus[fieldKey] || 0) < 350) return;
+    pwLastFocus[fieldKey] = now;
+    pwInv('pw_match', { host: location.hostname }).then(function (list) {
+      if (!list || !list.length) {
+        // 该站点没存过账号：给一次可见提示，避免"点了没反应"
+        showPwHint(el, '元搜：此网站暂无保存的账号');
+        return;
+      }
+      pwCands = list;
+      showPwPanel(el, list);
+    }).catch(function () {});
   }
-  document.addEventListener('focusin', function (e) { reportPwField(e.target); }, true);
+
+  // 头像配色：按用户名 hash 分配柔和渐变色（同一账号颜色固定，多账号易区分）
+  var PW_AVATAR_COLORS = [
+    ['#5b8def', '#7ba4f5'], ['#10b981', '#34d399'], ['#8b5cf6', '#a78bfa'],
+    ['#f59e0b', '#fbbf24'], ['#ec4899', '#f472b6'], ['#14b8a6', '#2dd4bf'],
+    ['#6366f1', '#818cf8'], ['#ef4444', '#f87171']
+  ];
+  function avatarColor(name) {
+    var h = 0, str = String(name || '?');
+    for (var i = 0; i < str.length; i++) h = (h * 31 + str.charCodeAt(i)) >>> 0;
+    return PW_AVATAR_COLORS[h % PW_AVATAR_COLORS.length];
+  }
+
+  function showPwPanel(el, list) {
+    closePwPanel();
+    pwActiveField = el;
+    var panel = document.createElement('div');
+    panel.id = '__trawl_pw_panel';
+    // 阻止面板上的 mousedown 转移焦点：否则点账号行会让密码框失焦，
+    // 随后 setVal 重新聚焦触发 focusin→handleFocus→重建面板，表现为"要点两次"。
+    panel.onmousedown = function (e) { e.preventDefault(); };
+    panel.style.cssText = 'position:absolute;z-index:2147483647;min-width:240px;max-width:340px;background:#fff;color:#1f2329;border:1px solid #e6e9ef;border-radius:12px;box-shadow:0 10px 34px rgba(16,24,40,.16);padding:6px;font:13px/1.5 -apple-system,"Segoe UI",sans-serif';
+    var head = document.createElement('div');
+    var dot = document.createElement('span');
+    dot.style.cssText = 'display:inline-block;width:6px;height:6px;border-radius:50%;background:#10b981;margin-right:6px;vertical-align:middle';
+    head.appendChild(dot);
+    head.appendChild(document.createTextNode('元搜 · 已保存的账号（选择填入）'));
+    head.style.cssText = 'padding:6px 8px 8px;font-size:11px;font-weight:500;color:#6b7785;border-bottom:1px solid #eef0f2;margin-bottom:5px';
+    panel.appendChild(head);
+    list.forEach(function (c) {
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .12s';
+      row.onmouseenter = function () { row.style.background = '#f3f5f9'; };
+      row.onmouseleave = function () { row.style.background = ''; };
+      var ico = document.createElement('span');
+      ico.textContent = (c.username || '?').charAt(0).toUpperCase();
+      var pair = avatarColor(c.username);
+      ico.style.cssText = 'width:30px;height:30px;min-width:30px;border-radius:50%;background:linear-gradient(135deg,' + pair[0] + ',' + pair[1] + ');color:#fff;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:13px;box-shadow:0 1px 3px rgba(0,0,0,.12);text-transform:uppercase';
+      var txt = document.createElement('span');
+      txt.style.cssText = 'min-width:0;overflow:hidden';
+      var u = document.createElement('div'); u.textContent = c.username || '(无用户名)';
+      u.style.cssText = 'font-size:12.5px;font-weight:600;color:#1f2937;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      var sd = document.createElement('div'); sd.textContent = c.site;
+      sd.style.cssText = 'font-size:10.5px;color:#9aa4b2;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      txt.appendChild(u); txt.appendChild(sd);
+      row.appendChild(ico); row.appendChild(txt);
+      // 用 mousedown 触发（面板已 preventDefault 焦点转移），一次点击即填入
+      row.onmousedown = function (e) { e.preventDefault(); fillCredential(c, el); };
+      panel.appendChild(row);
+    });
+    document.body.appendChild(panel);
+    pwPanel = panel;
+    var r = el.getBoundingClientRect();
+    var left = Math.min(r.left, window.innerWidth - panel.offsetWidth - 12);
+    var top = r.bottom + window.scrollY + 4;
+    panel.style.left = Math.max(8, left) + 'px';
+    panel.style.top = top + 'px';
+  }
+
+  // Edge 式「询问保存」：提交/离开密码框后判断新凭据，弹气泡让用户选
+  function offerSave() {
+    // 全局找同一表单/页面里的用户名+密码
+    var pwEl = null, userEl = null;
+    var all = document.querySelectorAll('input[type=password]');
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].value && all[i].offsetParent !== null) { pwEl = all[i]; break; }
+    }
+    if (!pwEl) return;
+    var around = findFields(pwEl);
+    userEl = around.user;
+    var user = userEl ? userEl.value.trim() : '';
+    var pass = pwEl.value;
+    if (!pass) return;
+    var key = location.hostname + '|' + user + '|' + pass.length;
+    if (pwOfferedKey === key) return;
+    // 「永不保存」站点用 localStorage 记录（前端侧，避免新增后端命令）
+    var neverList = [];
+    try { neverList = JSON.parse(localStorage.getItem('trawl-pw-never') || '[]'); } catch (e) {}
+    if (neverList.indexOf(location.hostname) >= 0) return;
+    // 是否已存过：只查询本站点的元数据（pw_list 不再授予远程页面）
+    pwInv('pw_match', { host: location.hostname }).then(function (list) {
+      var dup = (list || []).some(function (r) {
+        var rh = (r.site || '').replace(/^https?:\/\//,'').split('/')[0].replace(/^www\./,'').toLowerCase();
+        return rh === location.hostname.toLowerCase() && r.username === user;
+      });
+      if (dup) return;
+      pwOfferedKey = key;
+      showSaveBar(user, pass);
+    }).catch(function () {});
+  }
+
+  function showSaveBar(user, pass) {
+    closeSaveBar();
+    var bar = document.createElement('div');
+    bar.id = '__trawl_save_bar';
+    bar.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:22px;min-width:270px;max-width:360px;background:#fff;color:#1f2329;border:1px solid #dfe4ea;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.22);padding:13px 15px;font:13px/1.55 -apple-system,"Segoe UI",sans-serif';
+    var title = document.createElement('div');
+    title.textContent = '保存此网站的密码？';
+    title.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:3px';
+    var desc = document.createElement('div');
+    desc.textContent = (user || '(无用户名)') + ' · ' + location.hostname;
+    desc.style.cssText = 'font-size:11px;color:#8a94a3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:10px';
+    var row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:7px;align-items:center';
+    var btnSave = document.createElement('button');
+    btnSave.textContent = '保存';
+    btnSave.style.cssText = 'border:0;background:#10b981;color:#fff;border-radius:7px;padding:6px 15px;font:600 12px inherit;cursor:pointer';
+    var btnLater = document.createElement('button');
+    btnLater.textContent = '忽略';
+    btnLater.style.cssText = 'border:1px solid #d8dee6;background:#fff;color:#536072;border-radius:7px;padding:6px 12px;font:12px inherit;cursor:pointer';
+    var btnNever = document.createElement('button');
+    btnNever.textContent = '永不';
+    btnNever.style.cssText = 'border:0;background:transparent;color:#98a2b3;border-radius:7px;padding:6px 8px;font:12px inherit;cursor:pointer';
+    row.appendChild(btnSave); row.appendChild(btnLater); row.appendChild(btnNever);
+    bar.appendChild(title); bar.appendChild(desc); bar.appendChild(row);
+    document.body.appendChild(bar);
+    pwSaveBar = bar;
+    btnSave.onclick = function () {
+      pwInv('pw_request_save', { site: location.hostname, username: user, password: pass, note: '' }).then(function (ok) {
+        if (!ok) { closeSaveBar(); return; }
+        var t = document.createElement('div');
+        t.textContent = '已保存';
+        t.style.cssText = 'position:absolute;right:15px;top:12px;font-size:11px;color:#10b981';
+        bar.appendChild(t);
+        setTimeout(closeSaveBar, 900);
+      }).catch(function () { closeSaveBar(); });
+    };
+    btnLater.onclick = function () { closeSaveBar(); };
+    btnNever.onclick = function () {
+      try {
+        var nl = JSON.parse(localStorage.getItem('trawl-pw-never') || '[]');
+        if (nl.indexOf(location.hostname) < 0) nl.push(location.hostname);
+        localStorage.setItem('trawl-pw-never', JSON.stringify(nl));
+      } catch (e) {}
+      closeSaveBar();
+    };
+  }
+
+  document.addEventListener('focusin', function (e) {
+    if (fieldKind(e.target) === 'password' || fieldKind(e.target) === 'username') handleFocus(e.target);
+  }, true);
+  document.addEventListener('submit', function (e) {
+    // 表单提交时给一帧让最终值写入，再判断是否提示保存
+    setTimeout(offerSave, 120);
+  }, true);
+  // 密码框失焦时也可能已经输完（部分登录不用 form submit）
+  document.addEventListener('focusout', function (e) {
+    if (fieldKind(e.target) === 'password') setTimeout(offerSave, 200);
+  }, true);
   document.addEventListener('click', function (e) {
     if (pwPanel && !pwPanel.contains(e.target) && !fieldKind(e.target)) closePwPanel();
-    else reportPwField(e.target);
   }, true);
+
+  // ---- 站点真实 favicon 上报（通用：所有 http(s) 页面）----
+  // 页面的图标由 <link rel="icon"> 指定，常不在 /favicon.ico，且 SPA 可能动态插入。
+  // 这里在页面上下文里读取，时机准；多次尝试 + 监听 head 变化覆盖动态插入。
+  (function reportSiteIcon() {
+    if (!/^https?:$/.test(location.protocol)) return;  // 只处理远程网页
+    var reported = '';
+    function grab() {
+      try {
+        var links = document.querySelectorAll('link[rel~="icon"],link[rel="shortcut icon"],link[rel="apple-touch-icon"]');
+        for (var i = 0; i < links.length; i++) {
+          var u = links[i].href;
+          if (u && u !== reported) {
+            reported = u;
+            pwInv('report_favicon', { host: location.hostname, url: u }).catch(function () {});
+            return true;
+          }
+        }
+      } catch (e) {}
+      return false;
+    }
+    // DOM 就绪后立即读 + 多次重试（SPA 异步插入图标）
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', function () {
+        grab(); setTimeout(grab, 600); setTimeout(grab, 2000);
+      }, { once: true });
+    } else {
+      grab(); setTimeout(grab, 600); setTimeout(grab, 2000);
+    }
+    // 监听 head 里新插入的 link（动态换图标的站点）
+    try {
+      new MutationObserver(function () { grab(); }).observe(document.head || document.documentElement, { childList: true, subtree: true });
+    } catch (e) {}
+  })();
 })();
 "#;
 
@@ -1883,12 +2221,45 @@ fn page_pressed(app: AppHandle) {
     let _ = app.emit_to(CHROME_LABEL, "page-pressed", ());
 }
 
+/// 页面注入脚本上报的真实 favicon URL（通用：所有 http(s) 站点）
+#[tauri::command]
+#[cfg(desktop)]
+fn report_favicon(webview: tauri::Webview, app: AppHandle, host: String, url: String) {
+    if host.is_empty() || url.is_empty() { return; }
+    // 用调用方 webview 的 label（=tab id）区分图标，避免同 host 不同子系统互相覆盖
+    let tab_id = webview.label().to_string();
+    // 后端下载图标转 data URI：chrome 用 <img src=data:...> 显示，
+    // 绕开跨域/cookie/混合内容限制（内网 IP、需登录站点的图标也能显示）。
+    let app_dl = app.clone();
+    let host_dl = host.clone();
+    let url_dl = url.clone();
+    std::thread::spawn(move || {
+        let client = reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .danger_accept_invalid_certs(true)  // 内网自签证书
+            .build();
+        let Ok(client) = client else { return };
+        let Ok(resp) = client.get(&url_dl).send() else { return };
+        if !resp.status().is_success() { return; }
+        // 先取 headers（bytes() 会消耗 resp）
+        let mime = resp.headers().get("content-type")
+            .and_then(|v| v.to_str().ok()).unwrap_or("image/png")
+            .split(';').next().unwrap_or("image/png").to_string();
+        let Ok(bytes) = resp.bytes() else { return };
+        if bytes.is_empty() || bytes.len() > 512_000 { return; }  // 忽略超大图标
+        use base64::Engine;
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        let data_uri = format!("data:{};base64,{}", mime, b64);
+        let _ = app_dl.emit_to(CHROME_LABEL, "favicon", serde_json::json!({ "tabId": tab_id, "host": host_dl, "url": data_uri }));
+    });
+}
+
 /// 打开内置页面（settings / extensions 等）为新标签页
 #[tauri::command]
 #[cfg(desktop)]
 fn open_internal(app: AppHandle, page: String) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let url = format!("trawl://{}", page);
     let _ = create_tab(&app, &state, url, ws, true);
 }
@@ -1910,7 +2281,7 @@ fn close_tabs(app: AppHandle, ids: Vec<String>) {
 #[cfg(desktop)]
 fn close_all_tabs_and_newtab(app: AppHandle) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let ids: Vec<String> = state
         .tabs
         .lock()
@@ -1922,9 +2293,9 @@ fn close_all_tabs_and_newtab(app: AppHandle) {
     for id in &ids {
         close_webview_later(&app, id.clone());
     }
-    state.tabs.lock().unwrap().retain(|t| t.workspace_id != ws);
-    *state.split.lock().unwrap() = None;
-    *state.active_tab.lock().unwrap() = None;
+    state.tabs.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| t.workspace_id != ws);
+    *state.split.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let _ = create_tab(&app, &state, "trawl://newtab".to_string(), ws, true);
     push_state(&app);
 }
@@ -1933,7 +2304,7 @@ fn close_all_tabs_and_newtab(app: AppHandle) {
 #[cfg(desktop)]
 fn set_pins(app: AppHandle, ids: Vec<String>, pinned: bool) {
     let state = app.state::<AppState>();
-    for t in state.tabs.lock().unwrap().iter_mut() {
+    for t in state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
         if ids.contains(&t.id) {
             t.pinned = pinned;
         }
@@ -1946,12 +2317,12 @@ fn set_pins(app: AppHandle, ids: Vec<String>, pinned: bool) {
 #[cfg(desktop)]
 fn close_other_tabs(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
-    let keep_exists = state.tabs.lock().unwrap().iter().any(|t| t.id == id);
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let keep_exists = state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t.id == id);
     if !keep_exists {
         return;
     }
-    *state.active_tab.lock().unwrap() = Some(id.clone());
+    *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
     let ids: Vec<String> = state
         .tabs
         .lock()
@@ -1963,8 +2334,8 @@ fn close_other_tabs(app: AppHandle, id: String) {
     for tid in &ids {
         close_webview_later(&app, tid.clone());
     }
-    state.tabs.lock().unwrap().retain(|t| !ids.contains(&t.id));
-    *state.split.lock().unwrap() = None;
+    state.tabs.lock().unwrap_or_else(|e| e.into_inner()).retain(|t| !ids.contains(&t.id));
+    *state.split.lock().unwrap_or_else(|e| e.into_inner()) = None;
     refresh_view(&app);
     push_state(&app);
 }
@@ -1985,7 +2356,7 @@ fn duplicate_tab(app: AppHandle, id: String) {
     let Ok(new_id) = create_tab(&app, &state, url, ws, true) else { return };
     // 插到原标签后面，而不是永远排在末尾
     {
-        let mut tabs = state.tabs.lock().unwrap();
+        let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(pos) = tabs.iter().position(|t| t.id == id) {
             if let Some(cur) = tabs.iter().position(|t| t.id == new_id) {
                 let t = tabs.remove(cur);
@@ -1998,23 +2369,11 @@ fn duplicate_tab(app: AppHandle, id: String) {
     push_state(&app);
 }
 
-/// 分屏比例调节（delta 正负 0.05），返回是否生效
-#[tauri::command]
-#[cfg(desktop)]
-fn adjust_split_ratio(app: AppHandle, delta: f64) {
-    let state = app.state::<AppState>();
-    {
-        let mut ratio = state.split_ratio.lock().unwrap();
-        *ratio = (*ratio + delta).clamp(0.2, 0.8);
-    }
-    refresh_view(&app);
-}
-
 #[tauri::command]
 #[cfg(desktop)]
 fn activate_tab(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
-    *state.active_tab.lock().unwrap() = Some(id);
+    *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
     refresh_view(&app);
     spawn_create(&app, |app| close_overlay_inner(app));
     push_state(&app);
@@ -2030,7 +2389,7 @@ fn close_tab_cmd(app: AppHandle, id: String) {
 #[allow(non_snake_case)]
 fn move_tab(app: AppHandle, id: String, beforeId: Option<String>, pinned: bool) {
     let state = app.state::<AppState>();
-    let mut tabs = state.tabs.lock().unwrap();
+    let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
     let pos = match tabs.iter().position(|t| t.id == id) {
         Some(p) => p,
         None => return,
@@ -2050,7 +2409,7 @@ fn move_tab(app: AppHandle, id: String, beforeId: Option<String>, pinned: bool) 
 #[cfg(desktop)]
 fn toggle_pin(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
-    let mut tabs = state.tabs.lock().unwrap();
+    let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
     let Some(pos) = tabs.iter().position(|t| t.id == id) else { return };
     let mut tab = tabs.remove(pos);
     tab.pinned = !tab.pinned;
@@ -2080,9 +2439,9 @@ fn toggle_pin(app: AppHandle, id: String) {
 #[allow(non_snake_case)]
 fn create_folder(app: AppHandle, name: String, workspaceId: Option<String>) -> String {
     let state = app.state::<AppState>();
-    let ws = workspaceId.unwrap_or_else(|| state.active_workspace.lock().unwrap().clone());
+    let ws = workspaceId.unwrap_or_else(|| state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone());
     let id = gen_id("folder");
-    state.folders.lock().unwrap().push(Folder {
+    state.folders.lock().unwrap_or_else(|e| e.into_inner()).push(Folder {
         id: id.clone(),
         name: if name.trim().is_empty() { "新文件夹".into() } else { name.trim().to_string() },
         workspace_id: ws,
@@ -2096,8 +2455,8 @@ fn create_folder(app: AppHandle, name: String, workspaceId: Option<String>) -> S
 #[cfg(desktop)]
 fn delete_folder(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
-    state.folders.lock().unwrap().retain(|f| f.id != id);
-    for t in state.tabs.lock().unwrap().iter_mut() {
+    state.folders.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| f.id != id);
+    for t in state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
         if t.folder_id.as_deref() == Some(id.as_str()) {
             t.folder_id = None;
         }
@@ -2109,7 +2468,7 @@ fn delete_folder(app: AppHandle, id: String) {
 #[cfg(desktop)]
 fn rename_folder(app: AppHandle, id: String, name: String) {
     let state = app.state::<AppState>();
-    if let Some(f) = state.folders.lock().unwrap().iter_mut().find(|f| f.id == id) {
+    if let Some(f) = state.folders.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|f| f.id == id) {
         if !name.trim().is_empty() {
             f.name = name.trim().to_string();
         }
@@ -2121,158 +2480,22 @@ fn rename_folder(app: AppHandle, id: String, name: String) {
 #[allow(non_snake_case)]
 fn move_tab_to_folder(app: AppHandle, id: String, folderId: Option<String>) {
     let state = app.state::<AppState>();
-    if let Some(t) = state.tabs.lock().unwrap().iter_mut().find(|t| t.id == id) {
+    if let Some(t) = state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|t| t.id == id) {
         t.folder_id = folderId;
         t.pinned = false;
     }
     push_state(&app);
 }
 
-// ---- Glance ----
-
-#[tauri::command]
-#[cfg(desktop)]
-fn open_glance(app: AppHandle, id: Option<String>, url: Option<String>) {
-    // add_child 必须离开主线程，见 spawn_create 的注释
-    spawn_create(&app, move |app| open_glance_inner(app, id, url));
-}
-
-#[cfg(desktop)]
-fn open_glance_inner(app: &AppHandle, id: Option<String>, url: Option<String>) {
-    let state = app.state::<AppState>();
-    let target = match (&id, &url) {
-        (Some(tid), _) => state
-            .tabs
-            .lock()
-            .unwrap()
-            .iter()
-            .find(|t| t.id == *tid)
-            .map(|t| t.url.clone()),
-        (_, Some(u)) => Some(u.clone()),
-        _ => None,
-    };
-    let Some(target) = target else { return };
-    let parsed: tauri::Url = match target.parse() {
-        Ok(u) => u,
-        Err(_) => return,
-    };
-
-    {
-        let mut glance = state.glance.lock().unwrap();
-        if let Some(old) = glance.take() {
-            if let Some(wv) = app.get_webview(&old) {
-                let _ = wv.close();
-            }
-        }
-    }
-
-    let label = gen_id("glance");
-    let builder = WebviewBuilder::new(&label, WebviewUrl::External(parsed))
-        .data_directory(webview_data_dir());
-    let window = match app.get_window("main") {
-        Some(w) => w,
-        None => return,
-    };
-    let active = state.active_tab.lock().unwrap().clone();
-    let bounds = match &active {
-        Some(a) => bounds_for_tab(&state, a, &active),
-        None => content_bounds(&state),
-    };
-    if window
-        .add_child(builder, LogicalPosition::new(0.0, 0.0), LogicalSize::new(100.0, 100.0))
-        .is_err()
-    {
-        return;
-    }
-    if let Some(wv) = app.get_webview(&label) {
-        let _ = wv.set_bounds(bounds);
-        let _ = wv.show();
-    }
-    *state.glance.lock().unwrap() = Some(label);
-    push_state(app);
-}
-
-#[tauri::command]
-#[cfg(desktop)]
-fn close_glance(app: AppHandle) {
-    let state = app.state::<AppState>();
-    let label = state.glance.lock().unwrap().take();
-    if let Some(l) = label {
-        close_webview_later(&app, l);
-        show_active_tab(&app, &state);
-    }
-    push_state(&app);
-}
-
-/// 把当前 Glance 转为正式标签页
-#[tauri::command]
-#[cfg(desktop)]
-fn promote_glance(app: AppHandle) {
-    let state = app.state::<AppState>();
-    let label = state.glance.lock().unwrap().take();
-    let Some(l) = label else { return };
-    let url = app.get_webview(&l).and_then(|wv| wv.url().ok().map(|u| u.to_string()));
-    close_webview_later(&app, l);
-    if let Some(u) = url {
-        let ws = state.active_workspace.lock().unwrap().clone();
-        let _ = create_tab(&app, &state, u, ws, true);
-    } else {
-        push_state(&app);
-    }
-}
-
-// ---- 分屏 ----
-
-#[tauri::command]
-#[cfg(desktop)]
-fn toggle_split(app: AppHandle, id: String) {
-    let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
-    let Some(a) = active else { return };
-    if a == id {
-        return;
-    }
-    let mut split = state.split.lock().unwrap();
-    let already = split.as_ref().map(|(l, r)| l == &a && r == &id).unwrap_or(false);
-    if already {
-        *split = None;
-    } else {
-        *split = Some((a, id));
-    }
-    drop(split);
-    refresh_view(&app);
-    push_state(&app);
-}
-
-#[tauri::command]
-#[cfg(desktop)]
-fn exit_split(app: AppHandle) {
-    let state = app.state::<AppState>();
-    *state.split.lock().unwrap() = None;
-    refresh_view(&app);
-    push_state(&app);
-}
-
-/// 分屏方向切换：左右 ↔ 上下
-#[tauri::command]
-#[cfg(desktop)]
-fn toggle_split_orientation(app: AppHandle) {
-    let state = app.state::<AppState>();
-    // 只取一次 guard：同一语句内两次 lock 同一个 Mutex 会自锁（历史 bug）
-    {
-        let mut vertical = state.split_vertical.lock().unwrap();
-        *vertical = !*vertical;
-    }
-    refresh_view(&app);
-    push_state(&app);
-}
+// ---- Glance / 分屏已移除（v0.8 减法）----
+// 相关命令已下线；状态锁恒为 None，布局计算自然退化为全幅。
 
 // ---- 书签 ----
 
 #[tauri::command]
 fn toggle_bookmark(app: AppHandle, url: String, title: String) {
     let state = app.state::<AppState>();
-    let mut bookmarks = state.bookmarks.lock().unwrap();
+    let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pos) = bookmarks.iter().position(|b| b.url == url) {
         bookmarks.remove(pos);
     } else {
@@ -2287,7 +2510,7 @@ fn toggle_bookmark(app: AppHandle, url: String, title: String) {
 #[tauri::command]
 fn remove_bookmark(app: AppHandle, url: String) {
     let state = app.state::<AppState>();
-    state.bookmarks.lock().unwrap().retain(|b| b.url != url);
+    state.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).retain(|b| b.url != url);
     save_bookmarks(&state);
     push_state(&app);
 }
@@ -2304,7 +2527,7 @@ fn create_bookmark_folder(app: AppHandle, parent: String, name: String) -> bool 
     let path = if parent.is_empty() { name.clone() } else { format!("{}/{}", parent.trim_end_matches('/'), name) };
     let state = app.state::<AppState>();
     {
-        let mut folders = state.bookmark_folders.lock().unwrap();
+        let mut folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner());
         if folders.contains(&path) { return false; }
         // 父路径链也要存在（理论上已存在，兜底补上）
         let segs: Vec<&str> = path.split('/').collect();
@@ -2330,7 +2553,7 @@ fn rename_bookmark_folder(app: AppHandle, old_path: String, new_name: String) ->
     if old_path == new_path { return true; }
     let state = app.state::<AppState>();
     {
-        let mut folders = state.bookmark_folders.lock().unwrap();
+        let mut folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner());
         if folders.contains(&new_path) { return false; }
         let prefix = format!("{}/", old_path);
         let mut updated = Vec::new();
@@ -2343,7 +2566,7 @@ fn rename_bookmark_folder(app: AppHandle, old_path: String, new_name: String) ->
         folders.sort();
     }
     {
-        let mut bookmarks = state.bookmarks.lock().unwrap();
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         let prefix = format!("{}/", old_path);
         for b in bookmarks.iter_mut() {
             if b.folder == old_path { b.folder = new_path.clone(); }
@@ -2363,13 +2586,13 @@ fn delete_bookmark_folder(app: AppHandle, path: String) -> bool {
     let parent = path.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default();
     let state = app.state::<AppState>();
     {
-        let mut folders = state.bookmark_folders.lock().unwrap();
+        let mut folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner());
         let prefix = format!("{}/", path);
         // 删除本目录及子目录；父级子目录里若有同名冲突则跳过（极少见）
         folders.retain(|f| f != &path && !f.starts_with(&prefix));
     }
     {
-        let mut bookmarks = state.bookmarks.lock().unwrap();
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         let prefix = format!("{}/", path);
         for b in bookmarks.iter_mut() {
             if b.folder == path || b.folder.starts_with(&prefix) {
@@ -2389,7 +2612,7 @@ fn move_bookmark(app: AppHandle, url: String, target_folder: String) -> bool {
     let state = app.state::<AppState>();
     let mut found = false;
     {
-        let mut bookmarks = state.bookmarks.lock().unwrap();
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(b) = bookmarks.iter_mut().find(|b| b.url == url) {
             b.folder = target_folder.clone();
             found = true;
@@ -2398,7 +2621,7 @@ fn move_bookmark(app: AppHandle, url: String, target_folder: String) -> bool {
     if found {
         // 目标文件夹链不存在则补建
         if !target_folder.is_empty() {
-            let mut folders = state.bookmark_folders.lock().unwrap();
+            let mut folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner());
             let segs: Vec<&str> = target_folder.split('/').collect();
             for i in 1..=segs.len() {
                 let p = segs[..i].join("/");
@@ -2421,7 +2644,7 @@ fn rename_bookmark(app: AppHandle, url: String, new_title: String) -> bool {
     let state = app.state::<AppState>();
     let mut found = false;
     {
-        let mut bookmarks = state.bookmarks.lock().unwrap();
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(b) = bookmarks.iter_mut().find(|b| b.url == url) {
             b.title = new_title;
             found = true;
@@ -2438,7 +2661,7 @@ fn remove_bookmarks_batch(app: AppHandle, urls: Vec<String>) -> usize {
     let url_set: std::collections::HashSet<String> = urls.into_iter().collect();
     // 在同一次持锁内完成「记旧长度 → 删除 → 算差值」，避免中途其它线程增改导致计数下溢
     let removed = {
-        let mut bookmarks = state.bookmarks.lock().unwrap();
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         let before = bookmarks.len();
         bookmarks.retain(|b| !url_set.contains(&b.url));
         before.saturating_sub(bookmarks.len())
@@ -2452,7 +2675,7 @@ fn remove_bookmarks_batch(app: AppHandle, urls: Vec<String>) -> usize {
 
 #[tauri::command]
 fn get_history(state: State<'_, AppState>) -> Vec<HistoryEntry> {
-    let mut h = state.history.lock().unwrap().clone();
+    let mut h = state.history.lock().unwrap_or_else(|e| e.into_inner()).clone();
     h.reverse();
     h
 }
@@ -2460,7 +2683,7 @@ fn get_history(state: State<'_, AppState>) -> Vec<HistoryEntry> {
 #[tauri::command]
 fn clear_history(app: AppHandle) {
     let state = app.state::<AppState>();
-    state.history.lock().unwrap().clear();
+    state.history.lock().unwrap_or_else(|e| e.into_inner()).clear();
     save_history(&state);
     push_state(&app);
 }
@@ -2469,12 +2692,12 @@ fn clear_history(app: AppHandle) {
 #[tauri::command]
 fn remove_history_entry(app: AppHandle, url: String) {
     let state = app.state::<AppState>();
-    let before = { state.history.lock().unwrap().len() };
+    let before = { state.history.lock().unwrap_or_else(|e| e.into_inner()).len() };
     {
-        let mut h = state.history.lock().unwrap();
+        let mut h = state.history.lock().unwrap_or_else(|e| e.into_inner());
         h.retain(|e| e.url != url);
     }
-    if { state.history.lock().unwrap().len() } != before {
+    if { state.history.lock().unwrap_or_else(|e| e.into_inner()).len() } != before {
         save_history(&state);
         push_state(&app);
     }
@@ -2486,11 +2709,16 @@ fn remove_history_entry(app: AppHandle, url: String) {
 #[cfg(desktop)]
 fn find_in_page(app: AppHandle, text: String) {
     let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
-            let escaped = text.replace('\\', "\\\\").replace('\'', "\\'");
-            let _ = wv.eval(&format!("window.find('{}', false, true, true)", escaped));
+            // 用 JSON 序列化转义，换行/引号/控制字符都不会破坏注入脚本
+            let escaped = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+            let js = format!(
+                "(function(){{var ok=window.find({},false,true,true);var tip=document.getElementById('__trawl_find_tip');if(!ok){{if(!tip){{tip=document.createElement('div');tip.id='__trawl_find_tip';tip.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font:13px sans-serif';document.body.appendChild(tip);}}tip.textContent='元搜：没有找到更多匹配';clearTimeout(window.__trawl_find_t);window.__trawl_find_t=setTimeout(function(){{tip.remove();}},1800);}}else if(tip){{tip.remove();}}}})()",
+                escaped
+            );
+            let _ = wv.eval(&js);
         }
     }
 }
@@ -2502,7 +2730,7 @@ fn find_in_page(app: AppHandle, text: String) {
 fn new_workspace(app: AppHandle) {
     let state = app.state::<AppState>();
     let id = gen_id("ws");
-    state.workspaces.lock().unwrap().push(Workspace {
+    state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).push(Workspace {
         id: id.clone(),
         name: "新工作区".to_string(),
         icon: "🌐".to_string(),
@@ -2521,7 +2749,7 @@ fn switch_workspace_cmd(app: AppHandle, id: String) {
 #[cfg(desktop)]
 fn close_workspace(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
-    if state.workspaces.lock().unwrap().len() <= 1 {
+    if state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).len() <= 1 {
         return;
     }
     let idx = state
@@ -2552,9 +2780,9 @@ fn close_workspace(app: AppHandle, id: String) {
             close_tab(&app, &tid);
         }
         let state = app.state::<AppState>();
-        state.folders.lock().unwrap().retain(|f| !folder_ids.contains(&f.id));
-        state.workspaces.lock().unwrap().remove(idx);
-        let was_active = state.active_workspace.lock().unwrap().clone() == id;
+        state.folders.lock().unwrap_or_else(|e| e.into_inner()).retain(|f| !folder_ids.contains(&f.id));
+        state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).remove(idx);
+        let was_active = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone() == id;
         if was_active {
             let fallback = state
                 .workspaces
@@ -2590,7 +2818,7 @@ fn close_group_tabs(app: AppHandle, id: String) {
     }
     let state = app.state::<AppState>();
     // 组空了以后补一个空白新标签页，避免切过去是一片空白
-    let empty = !state.tabs.lock().unwrap().iter().any(|t| t.workspace_id == id);
+    let empty = !state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| t.workspace_id == id);
     if empty {
         let _ = create_tab(&app, &state, "trawl://newtab".to_string(), id, true);
     }
@@ -2605,7 +2833,7 @@ fn rename_workspace(app: AppHandle, id: String, name: String) {
     let name = name.trim().to_string();
     if name.is_empty() { return; }
     {
-        let mut workspaces = state.workspaces.lock().unwrap();
+        let mut workspaces = state.workspaces.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ws) = workspaces.iter_mut().find(|w| w.id == id) {
             ws.name = name;
         } else {
@@ -2623,24 +2851,24 @@ fn rename_workspace(app: AppHandle, id: String, name: String) {
 fn ungroup_workspace(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
     let target = {
-        let workspaces = state.workspaces.lock().unwrap();
+        let workspaces = state.workspaces.lock().unwrap_or_else(|e| e.into_inner());
         if workspaces.len() <= 1 { return; }
         workspaces.iter().find(|w| w.id != id).map(|w| w.id.clone())
     };
     let Some(target) = target else { return };
     {
-        let mut tabs = state.tabs.lock().unwrap();
+        let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         for t in tabs.iter_mut() {
             if t.workspace_id == id { t.workspace_id = target.clone(); }
         }
-        let mut folders = state.folders.lock().unwrap();
+        let mut folders = state.folders.lock().unwrap_or_else(|e| e.into_inner());
         for f in folders.iter_mut() {
             if f.workspace_id == id { f.workspace_id = target.clone(); }
         }
     }
-    state.workspaces.lock().unwrap().retain(|w| w.id != id);
-    if *state.active_workspace.lock().unwrap() == id {
-        *state.active_workspace.lock().unwrap() = target;
+    state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.id != id);
+    if *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) == id {
+        *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) = target;
     }
     save_state(&app);
     push_state(&app);
@@ -2651,28 +2879,49 @@ fn ungroup_workspace(app: AppHandle, id: String) {
 #[cfg(desktop)]
 fn navigate(app: AppHandle, input: String) {
     let state = app.state::<AppState>();
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let target = resolve_input(&input, &settings);
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     match active {
         Some(id) => {
             {
-                let mut tabs = state.tabs.lock().unwrap();
+                let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(t) = tabs.iter_mut().find(|t| t.id == id) {
                     t.url = target.clone();
                     t.loading = true;
+                    // 内部页标题由 Rust 侧管理（on_document_title_changed 会跳过内部标题），
+                    // 这里主动设置，避免从外部网页返回首页时标签卡在旧标题。
+                    if target == "trawl://newtab" {
+                        t.title = "新标签页".to_string();
+                    } else if target.starts_with("trawl://settings") {
+                        t.title = "设置".to_string();
+                    } else if target == "trawl://passwords" {
+                        t.title = "密码管理工具".to_string();
+                    }
                 }
             }
-            let url: tauri::Url = match target.parse() {
-                Ok(u) => u,
-                Err(e) => {
-                    debug_log(&format!("navigate 解析失败 {}: {}", target, e));
-                    return;
+            // 内部页（trawl://newtab 等）必须经过 webview_url 转成实际 html 路径，
+            // 直接 navigate trawl:// 协议不会加载内置页（首页按钮覆盖当前标签要用）。
+            let target_url = if target.starts_with("trawl://") {
+                match webview_url(&target) {
+                    Ok(WebviewUrl::External(u)) => u,
+                    _ => {
+                        debug_log(&format!("navigate 内部页解析失败 {}", target));
+                        return;
+                    }
+                }
+            } else {
+                match target.parse() {
+                    Ok(u) => u,
+                    Err(e) => {
+                        debug_log(&format!("navigate 解析失败 {}: {}", target, e));
+                        return;
+                    }
                 }
             };
             match app.get_webview(&id) {
                 Some(wv) => {
-                    let _ = wv.navigate(url);
+                    let _ = wv.navigate(target_url);
                 }
                 None => {
                     // 懒创建：该标签还没有 webview，交给工作线程补建
@@ -2682,7 +2931,7 @@ fn navigate(app: AppHandle, input: String) {
             push_state(&app);
         }
         None => {
-            let ws = state.active_workspace.lock().unwrap().clone();
+            let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let _ = create_tab(&app, &state, target, ws, true);
         }
     }
@@ -2692,7 +2941,7 @@ fn navigate(app: AppHandle, input: String) {
 #[cfg(desktop)]
 fn nav_back(app: AppHandle) {
     let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
             let _ = wv.eval("history.back()");
@@ -2704,7 +2953,7 @@ fn nav_back(app: AppHandle) {
 #[cfg(desktop)]
 fn nav_forward(app: AppHandle) {
     let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
             let _ = wv.eval("history.forward()");
@@ -2716,7 +2965,7 @@ fn nav_forward(app: AppHandle) {
 #[cfg(desktop)]
 fn stop_loading(app: AppHandle) {
     let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
             let _ = wv.eval("try{window.stop()}catch(e){}");
@@ -2728,7 +2977,7 @@ fn stop_loading(app: AppHandle) {
 #[cfg(desktop)]
 fn nav_reload(app: AppHandle) {
     let state = app.state::<AppState>();
-    let active = state.active_tab.lock().unwrap().clone();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
             let _ = wv.reload();
@@ -2740,7 +2989,7 @@ fn nav_reload(app: AppHandle) {
 #[cfg(desktop)]
 fn layout(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
     let state = app.state::<AppState>();
-    *state.layout.lock().unwrap() = (x, y, width, height);
+    *state.layout.lock().unwrap_or_else(|e| e.into_inner()) = (x, y, width, height);
     if missing_webview(&app, &state) {
         refresh_view(&app);
     } else {
@@ -2750,7 +2999,7 @@ fn layout(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> Settings {
-    state.settings.lock().unwrap().clone()
+    state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[tauri::command]
@@ -2768,7 +3017,7 @@ fn save_settings(app: AppHandle, settings: Settings) {
     if !settings.engines.iter().any(|e| e.name == settings.default_engine) {
         settings.default_engine = settings.engines.first().map(|e| e.name.clone()).unwrap_or_default();
     }
-    *state.settings.lock().unwrap() = settings.clone();
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings.clone();
     let file = data_root().join(SETTINGS_FILE);
     if let Ok(json) = serde_json::to_string(&settings) {
         if let Err(e) = write_atomic(&file, &json) { debug_log(&format!("写盘失败: {}", e)); }
@@ -2781,7 +3030,7 @@ fn save_settings(app: AppHandle, settings: Settings) {
 fn reset_settings(app: AppHandle) -> Settings {
     let state = app.state::<AppState>();
     let fresh = Settings::default();
-    *state.settings.lock().unwrap() = fresh.clone();
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = fresh.clone();
     if let Ok(json) = serde_json::to_string(&fresh) {
         if let Err(e) = write_atomic(&data_root().join(SETTINGS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
@@ -2789,13 +3038,34 @@ fn reset_settings(app: AppHandle) -> Settings {
     fresh
 }
 
-/// 开机自启：直接写 HKCU 的 Run 项，不额外引第三方插件
+/// 开机自启：Windows 写 HKCU Run，macOS 写用户 LaunchAgents，不额外引第三方插件
 #[tauri::command]
 #[cfg(desktop)]
-fn set_autostart(app: AppHandle, enable: bool) {
+fn set_autostart(app: AppHandle, enable: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map(|p| p.display().to_string())
         .unwrap_or_default();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    if enable {
+        return Err("当前系统暂不支持开机自启，请在系统设置中手动添加".to_string());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").map_err(|_| "找不到 HOME".to_string())?;
+        let dir = std::path::PathBuf::from(home).join("Library/LaunchAgents");
+        std::fs::create_dir_all(&dir).map_err(|e| format!("创建 LaunchAgents 目录失败: {}", e))?;
+        let plist = dir.join("com.trawl.browser.plist");
+        if enable {
+            let escaped = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+            let xml = format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>com.trawl.browser</string><key>ProgramArguments</key><array><string>{}</string></array><key>RunAtLoad</key><true/></dict></plist>\n",
+                escaped
+            );
+            std::fs::write(&plist, xml).map_err(|e| format!("写入自启配置失败: {}", e))?;
+        } else {
+            let _ = std::fs::remove_file(&plist);
+        }
+    }
     #[cfg(windows)]
     {
         // 直接写注册表，避免 reg.exe 子进程在某些环境被拦截（返回 code=1、值写成空串）
@@ -2817,17 +3087,21 @@ fn set_autostart(app: AppHandle, enable: bool) {
         })();
         match result {
             Ok(()) => debug_log(&format!("autostart enable={} exe=`{}` ok", enable, exe)),
-            Err(e) => debug_log(&format!("autostart enable={} failed: {}", enable, e)),
+            Err(e) => {
+                debug_log(&format!("autostart enable={} failed: {}", enable, e));
+                return Err(format!("设置开机自启失败：{}", e));
+            }
         }
     }
     let state = app.state::<AppState>();
-    let mut s = state.settings.lock().unwrap().clone();
+    let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     s.autostart = enable;
-    *state.settings.lock().unwrap() = s.clone();
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = s.clone();
     if let Ok(json) = serde_json::to_string(&s) {
         if let Err(e) = write_atomic(&data_root().join(SETTINGS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
     push_state(&app);
+    Ok(())
 }
 
 /// 打开 Windows「默认应用」设置页，方便把 Trawl 设为默认浏览器
@@ -2852,12 +3126,10 @@ fn get_extensions() -> Vec<ExtensionItem> {
 }
 
 #[tauri::command]
-fn save_extensions(app: AppHandle, list: Vec<ExtensionItem>) {
+fn save_extensions(_app: AppHandle, list: Vec<ExtensionItem>) {
     if let Ok(json) = serde_json::to_string(&list) {
         if let Err(e) = write_atomic(&data_root().join(EXTENSIONS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
-    // 启停 / 登记变化后重建本地扩展脚本缓存
-    reload_ext_scripts(&app);
 }
 
 /// 阅读模式注入脚本：抽出正文（article/main/[role=main]/body）重排为干净的阅读版。
@@ -2900,9 +3172,9 @@ fn force_close_app(app: AppHandle) {
 #[cfg(desktop)]
 fn navigate_new_tab(app: AppHandle, input: String) {
     let state = app.state::<AppState>();
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let url = resolve_input(&input, &settings);
-    let ws = state.active_workspace.lock().unwrap().clone();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let _ = create_tab(&app, &state, url, ws, true);
 }
 
@@ -2923,7 +3195,7 @@ fn toggle_reader(app: AppHandle, id: String) {
     // 前端传来的 tab id 同时就是 webview label（create_tab 用 id.to_string() 建 webview）
     let label = id;
     let state = app.state::<AppState>();
-    let was_reader = state.reader_tabs.lock().unwrap().remove(&label).is_some();
+    let was_reader = state.reader_tabs.lock().unwrap_or_else(|e| e.into_inner()).remove(&label).is_some();
     // 前端传来的 tab id 就是 webview label（spawn_tab_webview 用 id 建 webview），
     // 用 Manager::get_webview 查（child webview 不在 window.webview_windows() 集合里）
     let found = app.get_webview(&label);
@@ -2957,17 +3229,15 @@ fn toggle_reader(app: AppHandle, id: String) {
             Ok(()) => debug_log(&format!("reader: eval ok label={} width={}", label, width)),
             Err(e) => debug_log(&format!("reader: eval err {:?}", e)),
         }
-        state.reader_tabs.lock().unwrap().insert(label, true);
+        state.reader_tabs.lock().unwrap_or_else(|e| e.into_inner()).insert(label, true);
     }
 }
 
 // ==================== 页内沉浸式翻译 ====================
 //
-// 走微软免费翻译通道（Edge 浏览器同款）：
-//   1) GET  edge.microsoft.com/translation/service/v2.0/auth 拿匿名令牌
-//   2) POST api.cognitive.microsofttranslator.com/translate 批量翻译
-// 国内网络直连可用，不需要任何 API Key。翻译在页面内完成、双语对照展示，
-// 不再跳转百度翻译页面。脚本自带开关：再次注入即为还原。
+// 注入脚本只负责在页面内收集段落、展示双语对照；实际翻译经后端 translate_text 完成：
+//   主通道 B站翻译，失败自动降级 Google，均不需要 API Key。
+// 旧版在页面内 fetch 微软/Google 的架构已废弃（见下方注释）。脚本自带开关：再次注入即为还原。
 const IMMERSIVE_JS: &str = r#"(() => {
   if (window.__trawlTrActive) {
     document.querySelectorAll('.trawl-tr-block').forEach(n => n.remove());
@@ -3144,6 +3414,233 @@ fn parse_numbered_translation(raw: &str, count: usize) -> Vec<String> {
     out
 }
 
+/// 翻译服务凭据：DPAPI 加密存于用户数据目录，绝不写入项目源码/报告。
+/// 由安装时/首次配置写入；这里只读取并解密。
+#[cfg(desktop)]
+#[derive(serde::Deserialize, Default, Clone)]
+struct TranslateCredentials {
+    #[serde(default)] baidu_appid: String,
+    #[serde(default)] baidu_secret: String,
+    #[serde(default)] azure_key: String,
+    #[serde(default)] azure_endpoint: String,
+    #[serde(default)] azure_region: String,
+}
+
+#[cfg(windows)]
+const TRANSLATE_ENTROPY: &[u8] = b"trawl-translate-credentials-v1";
+const TRANSLATE_CRED_FILE: &str = "translate-credentials.enc";
+
+/// 读取并解密翻译凭据（Windows DPAPI CurrentUser + 独立 entropy）。
+#[cfg(windows)]
+fn load_translate_credentials() -> TranslateCredentials {
+    use windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPT_INTEGER_BLOB};
+    use base64::Engine;
+    let path = data_root().join(TRANSLATE_CRED_FILE);
+    let b64 = match std::fs::read_to_string(&path) { Ok(s) => s.trim().to_string(), Err(_) => return TranslateCredentials::default() };
+    let mut bytes = match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) { Ok(b) => b, Err(_) => return TranslateCredentials::default() };
+    if bytes.is_empty() { return TranslateCredentials::default(); }
+    let data = CRYPT_INTEGER_BLOB { cbData: bytes.len() as u32, pbData: bytes.as_mut_ptr() };
+    let entropy = CRYPT_INTEGER_BLOB {
+        cbData: TRANSLATE_ENTROPY.len() as u32,
+        pbData: TRANSLATE_ENTROPY.as_ptr() as *mut u8,
+    };
+    let mut out = CRYPT_INTEGER_BLOB { cbData: 0, pbData: std::ptr::null_mut() };
+    unsafe {
+        if CryptUnprotectData(&data, None, Some(&entropy), None, None, 0, &mut out).is_err() {
+            return TranslateCredentials::default();
+        }
+    }
+    let slice = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) };
+    let json = String::from_utf8_lossy(slice).to_string();
+    unsafe { let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _))); }
+    serde_json::from_str(&json).unwrap_or_default()
+}
+
+#[cfg(not(windows))]
+fn load_translate_credentials() -> TranslateCredentials { TranslateCredentials::default() }
+
+/// Azure Translator（官方 F0/付费 Key）：微软同款引擎，质量最稳。
+#[cfg(desktop)]
+fn translate_via_azure(texts: &[String], to: &str, cred: &TranslateCredentials) -> Result<Vec<String>, String> {
+    if cred.azure_key.is_empty() { return Err("未配置 Azure Key".to_string()); }
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("client: {}", e))?;
+    let lang = match tr_lang_code(to) {
+        "zh" => "zh-Hans",
+        "zh-TW" => "zh-Hant",
+        other => other,
+    };
+    let endpoint = if cred.azure_endpoint.is_empty() {
+        "https://api.cognitive.microsofttranslator.com".to_string()
+    } else {
+        cred.azure_endpoint.trim_end_matches('/').to_string()
+    };
+    let payload: Vec<serde_json::Value> = texts.iter().map(|t| serde_json::json!({ "Text": t })).collect();
+    let mut req = client
+        .post(format!("{}/translate", endpoint))
+        .query(&[("api-version", "3.0"), ("from", "auto"), ("to", lang)])
+        .header("Ocp-Apim-Subscription-Key", cred.azure_key.as_str())
+        .header("Content-Type", "application/json");
+    if !cred.azure_region.is_empty() {
+        req = req.header("Ocp-Apim-Subscription-Region", cred.azure_region.as_str());
+    }
+    let resp = req.json(&payload).send().map_err(|e| format!("请求失败: {}", e))?;
+    if resp.status().as_u16() == 429 { return Err("Azure 免费额度已用完".to_string()); }
+    if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+    let data: serde_json::Value = resp.json().map_err(|e| format!("响应解析: {}", e))?;
+    let arr = data.as_array().ok_or_else(|| "响应格式异常".to_string())?;
+    if arr.len() != texts.len() { return Err("译文数量不匹配".to_string()); }
+    let out: Vec<String> = arr.iter()
+        .map(|item| item["translations"][0]["text"].as_str().unwrap_or("").to_string())
+        .collect();
+    if out.iter().all(|s| s.is_empty()) { return Err("译文为空".to_string()); }
+    Ok(out)
+}
+
+/// 百度翻译官方 API：APPID + 密钥，签名 MD5(appid + q + salt + secret)。
+#[cfg(desktop)]
+fn translate_via_baidu(texts: &[String], to: &str, cred: &TranslateCredentials) -> Result<Vec<String>, String> {
+    if cred.baidu_appid.is_empty() || cred.baidu_secret.is_empty() { return Err("未配置百度翻译凭据".to_string()); }
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(25))
+        .build()
+        .map_err(|e| format!("client: {}", e))?;
+    let target = match tr_lang_code(to) {
+        "zh" | "zh-TW" => "zh",
+        other => other,
+    };
+    // 简单 MD5 实现（避免为 4 个凭据新增依赖）
+    fn md5_hex(input: &str) -> String {
+        // 使用一个最小的 MD5 实现
+        fn md5(data: &[u8]) -> [u8; 16] {
+            const S: [u32; 64] = [
+                7,12,17,22,7,12,17,22,7,12,17,22,7,12,17,22,
+                5,9,14,20,5,9,14,20,5,9,14,20,5,9,14,20,
+                4,11,16,23,4,11,16,23,4,11,16,23,4,11,16,23,
+                6,10,15,21,6,10,15,21,6,10,15,21,6,10,15,21];
+            const K: [u32; 64] = [
+                0xd76aa478,0xe8c7b756,0x242070db,0xc1bdceee,0xf57c0faf,0x4787c62a,0xa8304613,0xfd469501,
+                0x698098d8,0x8b44f7af,0xffff5bb1,0x895cd7be,0x6b901122,0xfd987193,0xa679438e,0x49b40821,
+                0xf61e2562,0xc040b340,0x265e5a51,0xe9b6c7aa,0xd62f105d,0x02441453,0xd8a1e681,0xe7d3fbc8,
+                0x21e1cde6,0xc33707d6,0xf4d50d87,0x455a14ed,0xa9e3e905,0xfcefa3f8,0x676f02d9,0x8d2a4c8a,
+                0xfffa3942,0x8771f681,0x6d9d6122,0xfde5380c,0xa4beea44,0x4bdecfa9,0xf6bb4b60,0xbebfbc70,
+                0x289b7ec6,0xeaa127fa,0xd4ef3085,0x04881d05,0xd9d4d039,0xe6db99e5,0x1fa27cf8,0xc4ac5665,
+                0xf4292244,0x432aff97,0xab9423a7,0xfc93a039,0x655b59c3,0x8f0ccc92,0xffeff47d,0x85845dd1,
+                0x6fa87e4f,0xfe2ce6e0,0xa3014314,0x4e0811a1,0xf7537e82,0xbd3af235,0x2ad7d2bb,0xeb86d391];
+            let mut msg = data.to_vec();
+            let bit_len = (msg.len() as u64).wrapping_mul(8);
+            msg.push(0x80);
+            while msg.len() % 64 != 56 { msg.push(0); }
+            msg.extend_from_slice(&bit_len.to_le_bytes());
+            let (mut a0, mut b0, mut c0, mut d0) = (0x67452301u32, 0xefcdab89u32, 0x98badcfeu32, 0x10325476u32);
+            for chunk in msg.chunks_exact(64) {
+                let mut m = [0u32; 16];
+                for (i, w) in m.iter_mut().enumerate() {
+                    *w = u32::from_le_bytes([chunk[i*4], chunk[i*4+1], chunk[i*4+2], chunk[i*4+3]]);
+                }
+                let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+                for i in 0..64 {
+                    let (f, g) = if i < 16 { ((b & c) | (!b & d), i) }
+                        else if i < 32 { ((d & b) | (!d & c), (5*i + 1) % 16) }
+                        else if i < 48 { (b ^ c ^ d, (3*i + 5) % 16) }
+                        else { (c ^ (b | !d), (7*i) % 16) };
+                    let tmp = d;
+                    d = c;
+                    c = b;
+                    b = b.wrapping_add(a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]).rotate_left(S[i]));
+                    a = tmp;
+                }
+                a0 = a0.wrapping_add(a); b0 = b0.wrapping_add(b); c0 = c0.wrapping_add(c); d0 = d0.wrapping_add(d);
+            }
+            let mut out = [0u8; 16];
+            out[0..4].copy_from_slice(&a0.to_le_bytes());
+            out[4..8].copy_from_slice(&b0.to_le_bytes());
+            out[8..12].copy_from_slice(&c0.to_le_bytes());
+            out[12..16].copy_from_slice(&d0.to_le_bytes());
+            out
+        }
+        md5(input.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect()
+    }
+    let mut out = Vec::with_capacity(texts.len());
+    for text in texts {
+        if text.trim().is_empty() { out.push(String::new()); continue; }
+        let salt = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis().to_string();
+        let sign_src = format!("{}{}{}{}", cred.baidu_appid, text, salt, cred.baidu_secret);
+        let sign = md5_hex(&sign_src);
+        let params = [
+            ("q", text.as_str()), ("from", "auto"), ("to", target),
+            ("appid", cred.baidu_appid.as_str()), ("salt", salt.as_str()), ("sign", sign.as_str()),
+        ];
+        let resp = client
+            .get("https://fanyi-api.baidu.com/api/trans/vip/translate")
+            .query(&params)
+            .send()
+            .map_err(|e| format!("请求失败: {}", e))?;
+        if !resp.status().is_success() { return Err(format!("HTTP {}", resp.status().as_u16())); }
+        let data: serde_json::Value = resp.json().map_err(|e| format!("响应解析: {}", e))?;
+        if let Some(code) = data["error_code"].as_str() {
+            return Err(format!("百度错误 {}", code));
+        }
+        let piece = data["trans_result"][0]["dst"].as_str().unwrap_or("").to_string();
+        if piece.is_empty() || piece == *text { return Err("译文为空".to_string()); }
+        out.push(piece);
+    }
+    if out.iter().all(|s| s.is_empty()) { return Err("译文为空".to_string()); }
+    Ok(out)
+}
+
+/// 首选翻译通道：MyMemory 免费公共接口，无需 Key / 令牌，自动识别源语言。
+/// 实测 2026-12-03 可用（Edge 匿名 auth 端点已 404 失效）。匿名额度约 5000 字符/天，
+/// 超额后自动降级 B站 / Google。
+#[cfg(desktop)]
+fn translate_via_mymemory(texts: &[String], to: &str) -> Result<Vec<String>, String> {
+    let client = reqwest::blocking::Client::builder()
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("client: {}", e))?;
+    let target = match tr_lang_code(to) {
+        "zh" => "zh-CN",
+        "zh-TW" => "zh-TW",
+        other => other,
+    };
+    let langpair = format!("autodetect|{}", target);
+    let mut out = Vec::with_capacity(texts.len());
+    for text in texts {
+        if text.trim().is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let resp = client
+            .get("https://api.mymemory.translated.net/get")
+            .query(&[("q", text.as_str()), ("langpair", langpair.as_str())])
+            .send()
+            .map_err(|e| format!("请求失败: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        let data: serde_json::Value = resp.json().map_err(|e| format!("响应解析: {}", e))?;
+        if data["quotaFinished"].as_bool().unwrap_or(false) {
+            return Err("匿名额度已用完".to_string());
+        }
+        let piece = data["responseData"]["translatedText"].as_str().unwrap_or("").to_string();
+        if piece.is_empty() || piece == *text {
+            return Err("译文为空".to_string());
+        }
+        out.push(piece);
+    }
+    if out.iter().all(|s| s.is_empty()) {
+        return Err("译文为空".to_string());
+    }
+    Ok(out)
+}
+
 /// 主翻译通道：B站 Index-Translate 免费文本翻译 API（无需 Key / Cookie，国内直连）。
 ///  OpenAI 兼容格式，批量把多段文本一次翻完，用编号对齐。
 #[cfg(desktop)]
@@ -3229,7 +3726,8 @@ fn translate_via_google(texts: &[String], to: &str) -> Result<Vec<String>, Strin
 }
 
 /// 供注入脚本调用的整页翻译：把收集到的段落交给后端翻译，返回同序译文数组。
-///  后端用 reqwest 直连，不受网页 CORS 限制；主通道 B站，失败自动降级 Google。
+///  优先级：Azure（已配置）→ 百度（已配置）→ MyMemory → B站 → Google。
+///  凭据只从 DPAPI 加密文件读取，不进日志、不进源码。
 #[tauri::command]
 #[cfg(desktop)]
 fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String> {
@@ -3237,6 +3735,32 @@ fn translate_text(texts: Vec<String>, to: String) -> Result<Vec<String>, String>
         return Ok(Vec::new());
     }
     debug_log(&format!("translate_text: 段落={} 目标={}", texts.len(), to));
+    let cred = load_translate_credentials();
+    if !cred.azure_key.is_empty() {
+        match translate_via_azure(&texts, &to, &cred) {
+            Ok(out) => {
+                debug_log(&format!("translate_text: Azure 通道成功 段落={}", texts.len()));
+                return Ok(out);
+            }
+            Err(e) => debug_log(&format!("translate_text: Azure 通道失败 {} → 降级百度", e)),
+        }
+    }
+    if !cred.baidu_appid.is_empty() {
+        match translate_via_baidu(&texts, &to, &cred) {
+            Ok(out) => {
+                debug_log(&format!("translate_text: 百度通道成功 段落={}", texts.len()));
+                return Ok(out);
+            }
+            Err(e) => debug_log(&format!("translate_text: 百度通道失败 {} → 降级 MyMemory", e)),
+        }
+    }
+    match translate_via_mymemory(&texts, &to) {
+        Ok(out) => {
+            debug_log(&format!("translate_text: MyMemory 通道成功 段落={}", texts.len()));
+            return Ok(out);
+        }
+        Err(e) => debug_log(&format!("translate_text: MyMemory 通道失败 {} → 降级 B站", e)),
+    }
     match translate_via_bilibili(&texts, &to) {
         Ok(out) => {
             debug_log(&format!("translate_text: B站通道成功 段落={}", texts.len()));
@@ -3275,149 +3799,10 @@ fn toggle_translate(app: AppHandle, id: String, to: Option<String>) {
     // 防止 to 参数注入任意 JS；旧做法 IMMERSIVE_JS.replace("__TO__", &target) 可被 `x';alert(1);//` 突破。
     let target_js = serde_json::to_string(&target).unwrap_or_else(|_| "\"zh\"".into());
     let js = IMMERSIVE_JS.replace("__TO__", &target_js);
-    let _ = wv.eval(&js);
-    debug_log(&format!("translate: eval label={} to={}", id, target));
-}
-
-// ==================== 本地扩展真实生效 ====================
-//
-// 「加载未打包的扩展程序」读取目录里的 manifest.json 校验并登记；
-// 启用中的本地扩展若带 content_scripts，页面加载完成时按 match 模式注入其 JS。
-// 这是 WebView2 架构下能做到的扩展真实执行层（Chrome 完整 API 不可用）。
-
-/// Chrome 扩展 match pattern 简化匹配：<all_urls>、*://*.host/* 等
-fn pattern_matches(pattern: &str, url: &str) -> bool {
-    let pattern = pattern.trim();
-    if pattern == "<all_urls>" {
-        return url.starts_with("http://") || url.starts_with("https://");
+    match wv.eval(&js) {
+        Ok(()) => debug_log(&format!("translate: eval ok label={} to={}", id, target)),
+        Err(e) => debug_log(&format!("translate: eval 失败 label={} to={} 原因={}", id, target, e)),
     }
-    let Some((scheme, rest)) = pattern.split_once("://") else { return false };
-    if scheme != "*" && !url.starts_with(&format!("{}://", scheme)) {
-        return false;
-    }
-    let after = url.splitn(2, "://").nth(1).unwrap_or("");
-    let url_host = after.split(['/', ':', '?']).next().unwrap_or("");
-    let mut pat_host = rest.split('/').next().unwrap_or("");
-    if pat_host.is_empty() {
-        return false;
-    }
-    if let Some(suffix) = pat_host.strip_prefix("*.") {
-        let h = url_host.trim_start_matches("www.");
-        return h == suffix || h.ends_with(&format!(".{}", suffix));
-    }
-    pat_host = pat_host.trim_start_matches("www.");
-    url_host.trim_start_matches("www.") == pat_host || url_host == pat_host
-}
-
-/// 从登记的本地扩展重建 content_scripts 缓存
-fn reload_ext_scripts(app: &AppHandle) {
-    let list = load_json_list::<ExtensionItem>(EXTENSIONS_FILE).unwrap_or_else(default_extensions);
-    let mut scripts = Vec::new();
-    for it in list {
-        if it.builtin || !it.enabled || it.path.is_empty() {
-            continue;
-        }
-        let dir = std::path::Path::new(&it.path);
-        let manifest = dir.join("manifest.json");
-        let Ok(content) = std::fs::read_to_string(&manifest) else { continue };
-        let Ok(v) = serde_json::from_str::<serde_json::Value>(&content) else { continue };
-        let mut js_all = String::new();
-        let mut matches: Vec<String> = Vec::new();
-        if let Some(css) = v.get("content_scripts").and_then(|x| x.as_array()) {
-            for cs in css {
-                if let Some(ms) = cs.get("matches").and_then(|x| x.as_array()) {
-                    for m in ms {
-                        if let Some(s) = m.as_str() {
-                            matches.push(s.to_string());
-                        }
-                    }
-                }
-                if let Some(js) = cs.get("js").and_then(|x| x.as_array()) {
-                    for f in js {
-                        if let Some(name) = f.as_str() {
-                            if let Ok(code) = std::fs::read_to_string(dir.join(name)) {
-                                js_all.push_str(&code);
-                                js_all.push('\n');
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // 单个扩展脚本上限 512KB，防止误登记巨型目录拖慢页面加载
-        if !js_all.is_empty() && js_all.len() < 512 * 1024 && !matches.is_empty() {
-            scripts.push(LocalExtScript { id: it.id.clone(), matches, js: js_all });
-        }
-    }
-    *app.state::<AppState>().ext_scripts.lock().unwrap() = scripts;
-}
-
-/// 页面加载完成后注入启用的本地扩展脚本
-#[cfg(desktop)]
-fn inject_local_extensions(app: &AppHandle, label: &str, url: &str) {
-    if !url.starts_with("http") {
-        return;
-    }
-    let scripts = app.state::<AppState>().ext_scripts.lock().unwrap().clone();
-    for s in &scripts {
-        let hit = s.matches.iter().any(|p| pattern_matches(p, url));
-        if hit {
-            if let Some(wv) = app.get_webview(label) {
-                let _ = wv.eval(&s.js);
-                debug_log(&format!("ext inject: {} -> {}", s.id, url));
-            }
-        }
-    }
-}
-
-/// 加载未打包的扩展程序：读 manifest.json 校验并生成登记项
-#[tauri::command]
-#[cfg(desktop)]
-fn load_unpacked_ext(path: String) -> Result<ExtensionItem, String> {
-    let dir = std::path::PathBuf::from(&path);
-    let manifest = dir.join("manifest.json");
-    if !manifest.exists() {
-        return Err("目录里没有找到 manifest.json".to_string());
-    }
-    let content = std::fs::read_to_string(&manifest)
-        .map_err(|e| format!("读取 manifest.json 失败: {}", e))?;
-    let v: serde_json::Value =
-        serde_json::from_str(&content).map_err(|e| format!("manifest.json 解析失败: {}", e))?;
-    let name = v
-        .get("name")
-        .and_then(|x| x.as_str())
-        .unwrap_or("本地扩展")
-        .to_string();
-    let version = v
-        .get("version")
-        .and_then(|x| x.as_str())
-        .unwrap_or("1.0.0")
-        .to_string();
-    let desc = v
-        .get("description")
-        .and_then(|x| x.as_str())
-        .unwrap_or("本地未打包扩展")
-        .to_string();
-    let has_scripts = v
-        .get("content_scripts")
-        .and_then(|x| x.as_array())
-        .map(|a| !a.is_empty())
-        .unwrap_or(false);
-    let desc = if has_scripts {
-        format!("{}（content_scripts 会在匹配页面上自动执行）", desc)
-    } else {
-        format!("{}（无 content_scripts，仅登记）", desc)
-    };
-    Ok(ExtensionItem {
-        id: format!("local-{}", now_ts()),
-        name,
-        version,
-        desc,
-        enabled: true,
-        builtin: false,
-        path: path.replace('/', "\\"),
-        cfg: Default::default(),
-    })
 }
 
 // ==================== 书签导入 ====================
@@ -3432,10 +3817,29 @@ fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Res
             parse_bookmarks_html(&p)?
         }
         "chrome" | "edge" => {
-            let local = std::env::var("LOCALAPPDATA").map_err(|_| "找不到 LOCALAPPDATA")?;
-            let base = match source.as_str() {
-                "chrome" => PathBuf::from(&local).join("Google").join("Chrome").join("User Data"),
-                _ => PathBuf::from(&local).join("Microsoft").join("Edge").join("User Data"),
+            let base = {
+                #[cfg(windows)]
+                {
+                    let local = std::env::var("LOCALAPPDATA").map_err(|_| "找不到 LOCALAPPDATA")?;
+                    if source == "chrome" {
+                        PathBuf::from(&local).join("Google").join("Chrome").join("User Data")
+                    } else {
+                        PathBuf::from(&local).join("Microsoft").join("Edge").join("User Data")
+                    }
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let home = std::env::var("HOME").map_err(|_| "找不到 HOME")?;
+                    if source == "chrome" {
+                        PathBuf::from(&home).join("Library/Application Support/Google/Chrome")
+                    } else {
+                        PathBuf::from(&home).join("Library/Application Support/Microsoft Edge")
+                    }
+                }
+                #[cfg(not(any(windows, target_os = "macos")))]
+                {
+                    return Err("当前系统暂不支持自动导入，请导出 HTML 书签后选择文件导入".to_string());
+                }
             };
             let mut found = Vec::new();
             // 遍历 Default 和 Profile N
@@ -3474,7 +3878,7 @@ fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Res
         _ => return Err(format!("不支持的来源: {}", source)),
     };
     let state = app.state::<AppState>();
-    let mut bookmarks = state.bookmarks.lock().unwrap();
+    let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
     let mut added = 0;
     let mut updated = 0;
     for b in found {
@@ -3787,12 +4191,16 @@ fn pw_host_of(site: &str) -> String {
     s.trim_start_matches("www.").to_lowercase()
 }
 
+
+
+
+
 /// 网页密码自动填充：按当前站点 host 找匹配账号（只回元数据，明文仍需 pw_reveal 验证后取）
 #[tauri::command]
 fn pw_match(host: String) -> Vec<PwEntry> {
     let target = pw_host_of(&host);
     if target.is_empty() { return Vec::new(); }
-    load_pw_records()
+    let out: Vec<PwEntry> = load_pw_records()
         .into_iter()
         .filter(|r| {
             let h = pw_host_of(&r.site);
@@ -3805,21 +4213,106 @@ fn pw_match(host: String) -> Vec<PwEntry> {
             password: String::new(),
             note: r.note,
         })
-        .collect()
+        .collect();
+    out
 }
 
-/// 密码显示有效期（秒）：验证通过后 5 分钟内可取明文
-const PW_REVEAL_WINDOW_SECS: u64 = 300;
+/// 调用方是否为浏览器内部页（trawl://）。内部页属于本机 UI，可查看密码；
+/// 远程网页必须先经 pw_request_fill 的本机弹窗确认，且只能取一条。
+fn is_internal_caller(app: &AppHandle, webview: &Webview) -> bool {
+    let label = webview.label().to_string();
+    let st = app.state::<AppState>();
+    st.tabs
+        .lock()
+        .map(|tabs| {
+            tabs.iter()
+                .find(|t| t.id == label)
+                .map(|t| t.url.starts_with("trawl://"))
+                .unwrap_or(false)
+        })
+        .unwrap_or(false)
+}
 
-/// 单条取明文密码：必须在近期（5 分钟内）通过本机身份验证。
-/// 这是真正的安全边界——明文不进列表、不长期缓存在前端。
+/// 弹一个原生确认框。必须在工作线程调用（主线程会卡死 UI）。
+#[cfg(desktop)]
+fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &str) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let app = app.clone();
+    let (title, message) = (title.to_string(), message.to_string());
+    let (ok, cancel) = (ok.to_string(), cancel.to_string());
+    std::thread::spawn(move || {
+        let yes = app
+            .dialog()
+            .message(message)
+            .title(title)
+            .buttons(MessageDialogButtons::OkCancelCustom(ok, cancel))
+            .blocking_show();
+        let _ = tx.send(yes);
+    });
+    rx.recv_timeout(Duration::from_secs(120)).unwrap_or(false)
+}
+
+/// 远程网页请求填入密码：只弹本机确认框，不返回明文。
+/// 用户点“允许填入”后写入一次性令牌，随后 pw_reveal 仅放行这一条、30 秒内有效。
 #[tauri::command]
-fn pw_reveal(app: AppHandle, id: String) -> Result<String, String> {
-    let state = app.state::<AppState>();
-    let verified_at = *state.pw_verified_at.lock().unwrap();
-    let now = now_ts();
-    if verified_at == 0 || now.saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
-        return Err(String::from("需要先通过本机身份验证才能查看密码"));
+#[cfg(desktop)]
+fn pw_request_fill(
+    app: AppHandle,
+    id: String,
+    site: String,
+    username: String,
+) -> Result<bool, String> {
+    if !load_pw_records().iter().any(|r| r.id == id) {
+        return Err("密码条目不存在".to_string());
+    }
+    let message = format!(
+        "网站 {} 请求填入账号「{}」的密码。\n\n只有你点击「允许填入」，网页才能拿到密码；取消则不会泄露任何内容。",
+        site, username
+    );
+    let ok = ask_native(&app, "元搜 · 密码填充确认", &message, "允许填入", "取消");
+    if ok {
+        let st = app.state::<AppState>();
+        *st.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
+        *st.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+    }
+    Ok(ok)
+}
+
+/// 远程网页请求保存密码：同样先弹本机确认框，确认后才写库。
+#[tauri::command]
+#[cfg(desktop)]
+fn pw_request_save(
+    app: AppHandle,
+    site: String,
+    username: String,
+    password: String,
+    note: Option<String>,
+) -> Result<bool, String> {
+    let message = format!(
+        "元搜检测到网站 {} 的登录信息（账号：{}），是否保存到本机密码库？",
+        site, username
+    );
+    let ok = ask_native(&app, "元搜 · 保存密码", &message, "保存", "不保存");
+    if ok {
+        pw_add(site, username, password, note)?;
+    }
+    Ok(ok)
+}
+
+/// 单条取明文密码。内部页可直接取；远程网页必须持有 pw_request_fill 发放的一次性令牌。
+#[tauri::command]
+fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, String> {
+    if !is_internal_caller(&app, &webview) {
+        let state = app.state::<AppState>();
+        let pending = state.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let verified = *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.as_deref() != Some(id.as_str())
+            || now_ts().saturating_sub(verified) > 30
+        {
+            return Err("需要本机确认后才能填入密码".to_string());
+        }
+        *state.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = 0;
     }
     let record = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
@@ -3832,17 +4325,12 @@ fn pw_reveal(app: AppHandle, id: String) -> Result<String, String> {
 #[tauri::command]
 fn pw_confirm_insecure(app: AppHandle) {
     let state = app.state::<AppState>();
-    *state.pw_verified_at.lock().unwrap() = now_ts();
+    *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
 }
 
 /// 后端安全检查：只返回重复/弱口令的条目 id，不返回明文密码本身
 #[tauri::command]
-fn pw_check(app: AppHandle) -> serde_json::Value {
-    let state = app.state::<AppState>();
-    let verified_at = *state.pw_verified_at.lock().unwrap();
-    if verified_at == 0 || now_ts().saturating_sub(verified_at) > PW_REVEAL_WINDOW_SECS {
-        return serde_json::json!({ "need_verify": true, "reused": [], "weak": [] });
-    }
+fn pw_check() -> serde_json::Value {
     let mut plaintexts: Vec<(String, String)> = Vec::new();
     for r in load_pw_records() {
         if let Ok(p) = pw_unprotect(&r.id, &r.blob) {
@@ -3900,6 +4388,47 @@ fn pw_update(id: String, username: String, password: String, note: Option<String
 /// 密码管理工具进入站点详情前必须通过。返回 verified / not_available / denied。
 #[tauri::command]
 async fn verify_user_consent(app: AppHandle) -> String {
+    // 弹 Windows Hello / 凭据 UI 前强制把主窗口置为系统前台窗口。
+    // 单纯 Tauri set_focus() 受 Windows 前台锁定策略限制经常不生效，导致凭据
+    // 对话框挂到后台窗口、被主窗口挡住。这里用原生 API + AttachThreadInput
+    // 绕过前台锁：把当前线程临时附加到前台线程，再 SetForegroundWindow。
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+            SetForegroundWindow, ShowWindow, SW_RESTORE,
+        };
+        if let Some(w) = app.get_window("main") {
+            if let Ok(hwnd) = w.hwnd() {
+                let _ = w.show();
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_RESTORE);
+                    let fg = GetForegroundWindow();
+                    let cur_tid = GetCurrentThreadId();
+                    let fg_tid = GetWindowThreadProcessId(fg, None);
+                    if fg_tid != 0 && fg_tid != cur_tid {
+                        let _ = AttachThreadInput(cur_tid, fg_tid, true);
+                        let _ = BringWindowToTop(hwnd);
+                        let _ = SetForegroundWindow(hwnd);
+                        let _ = AttachThreadInput(cur_tid, fg_tid, false);
+                    } else {
+                        let _ = BringWindowToTop(hwnd);
+                        let _ = SetForegroundWindow(hwnd);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(w) = app.get_window("main") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+    // 给系统一点时间完成窗口切换，再弹凭据 UI
+    std::thread::sleep(std::time::Duration::from_millis(120));
     let res = tauri::async_runtime::spawn_blocking(|| {
         #[cfg(windows)]
         {
@@ -3959,7 +4488,7 @@ async fn verify_user_consent(app: AppHandle) -> String {
     // 验证通过时写入时间戳：pw_reveal / pw_check 据此判断能否返回明文（安全边界后端化）
     if result == "verified" {
         let state = app.state::<AppState>();
-        *state.pw_verified_at.lock().unwrap() = now_ts();
+        *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
     }
     result
 }
@@ -4088,7 +4617,7 @@ fn save_state(app: &AppHandle) {
     // 而且第一个 guard 会一直持有到语句末尾，造成跨字段长期占用。
     // 老版本就是这样：启动后第一次 save_state 直接把主线程/工作线程锁死，窗口假死。
     let workspaces: Vec<SavedWorkspace> = {
-        let guard = state.workspaces.lock().unwrap();
+        let guard = state.workspaces.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter()
             .map(|w| SavedWorkspace {
@@ -4098,9 +4627,9 @@ fn save_state(app: &AppHandle) {
             })
             .collect()
     };
-    let active_workspace = { state.active_workspace.lock().unwrap().clone() };
+    let active_workspace = { state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone() };
     let tabs: Vec<SavedTab> = {
-        let guard = state.tabs.lock().unwrap();
+        let guard = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter()
             .map(|t| SavedTab {
@@ -4113,7 +4642,7 @@ fn save_state(app: &AppHandle) {
             .collect()
     };
     let folders: Vec<SavedFolder> = {
-        let guard = state.folders.lock().unwrap();
+        let guard = state.folders.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter()
             .map(|f| SavedFolder {
@@ -4124,8 +4653,8 @@ fn save_state(app: &AppHandle) {
             .collect()
     };
     let active_tab_index = {
-        let active = { state.active_tab.lock().unwrap().clone() };
-        let guard = state.tabs.lock().unwrap();
+        let active = { state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone() };
+        let guard = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         guard.iter().position(|t| Some(&t.id) == active.as_ref())
     };
 
@@ -4202,19 +4731,19 @@ fn load_settings() -> Settings {
 #[cfg(desktop)]
 fn restore_state(app: &AppHandle) {
     let state = app.state::<AppState>();
-    *state.settings.lock().unwrap() = load_settings();
+    *state.settings.lock().unwrap_or_else(|e| e.into_inner()) = load_settings();
     if let Some(b) = load_json_list::<Bookmark>(BOOKMARKS_FILE) {
         // 老数据兼容：文件夹列表中出现的路径也要补进来（避免旧书签名下文件夹树空白）
         let mut f = load_json_list::<String>(BOOKMARK_FOLDERS_FILE).unwrap_or_default();
         for extra in folders_from_bookmarks(&b) {
             if !f.contains(&extra) { f.push(extra); }
         }
-        *state.bookmark_folders.lock().unwrap() = f;
-        *state.bookmarks.lock().unwrap() = b;
+        *state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner()) = f;
+        *state.bookmarks.lock().unwrap_or_else(|e| e.into_inner()) = b;
         // 内存里已重建 folders；落盘留到首次文件夹操作时做，避免启动路径多余 IO
     }
     if let Some(h) = load_json_list::<HistoryEntry>(HISTORY_FILE) {
-        *state.history.lock().unwrap() = h;
+        *state.history.lock().unwrap_or_else(|e| e.into_inner()) = h;
     }
 
     let content = match read_json_text(&data_root().join(STATE_FILE)) {
@@ -4233,7 +4762,7 @@ fn restore_state(app: &AppHandle) {
         return;
     }
     {
-        let mut ws = state.workspaces.lock().unwrap();
+        let mut ws = state.workspaces.lock().unwrap_or_else(|e| e.into_inner());
         ws.clear();
         for w in &saved.workspaces {
             ws.push(Workspace {
@@ -4242,16 +4771,16 @@ fn restore_state(app: &AppHandle) {
                 icon: w.icon.clone(),
             });
         }
-        state.folders.lock().unwrap().clear();
+        state.folders.lock().unwrap_or_else(|e| e.into_inner()).clear();
         for f in &saved.folders {
-            state.folders.lock().unwrap().push(Folder {
+            state.folders.lock().unwrap_or_else(|e| e.into_inner()).push(Folder {
                 id: f.id.clone(),
                 name: f.name.clone(),
                 workspace_id: f.workspace_id.clone(),
             });
         }
     }
-    *state.active_workspace.lock().unwrap() = if saved
+    *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) = if saved
         .workspaces
         .iter()
         .any(|w| w.id == saved.active_workspace)
@@ -4263,8 +4792,8 @@ fn restore_state(app: &AppHandle) {
 
     // 启动行为：设置里选了「打开新标签页」时，不恢复上次会话，
     // 只在当前分组开一张空白新标签页（分组本身仍然保留）。
-    if state.settings.lock().unwrap().startup == "newtab" {
-        let ws = state.active_workspace.lock().unwrap().clone();
+    if state.settings.lock().unwrap_or_else(|e| e.into_inner()).startup == "newtab" {
+        let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let _ = create_tab(app, &state, "trawl://newtab".to_string(), ws, true);
         return;
     }
@@ -4275,11 +4804,11 @@ fn restore_state(app: &AppHandle) {
             continue;
         }
         if let Ok(id) = create_tab(app, &state, t.url.clone(), t.workspace_id.clone(), false) {
-            if let Some(tab) = state.tabs.lock().unwrap().iter_mut().find(|x| x.id == id) {
+            if let Some(tab) = state.tabs.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|x| x.id == id) {
                 tab.title = t.title.clone();
                 tab.pinned = t.pinned;
                 tab.folder_id = t.folder_id.clone().filter(|fid| {
-                    state.folders.lock().unwrap().iter().any(|f| f.id == *fid)
+                    state.folders.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|f| f.id == *fid)
                 });
             }
             created.push((id, t.workspace_id.clone()));
@@ -4287,8 +4816,11 @@ fn restore_state(app: &AppHandle) {
     }
     if let Some(idx) = saved.active_tab_index {
         if let Some((id, ws)) = created.get(idx) {
-            *state.active_workspace.lock().unwrap() = ws.clone();
-            *state.active_tab.lock().unwrap() = Some(id.clone());
+            *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) = ws.clone();
+            *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+            // 会话恢复后 LRU 是空的：把活动标签记为最近使用，
+            // 这样 prune_tab_webviews 有 LRU 依据，不会随机回收刚恢复的常用标签
+            state.webview_lru.lock().unwrap_or_else(|e| e.into_inner()).push(id.clone());
         }
     }
 }
@@ -4306,7 +4838,7 @@ fn restore_state(app: &AppHandle) {
 /// 根据浮层类型算出窗口内的逻辑坐标矩形
 #[cfg(desktop)]
 fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
-    let (x, y, w, h) = *state.layout.lock().unwrap();
+    let (x, y, w, h) = *state.layout.lock().unwrap_or_else(|e| e.into_inner());
     match kind {
         "find" => {
             let ow = 386.0_f64.min(w - 24.0).max(240.0);
@@ -4334,7 +4866,7 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
 #[cfg(desktop)]
 fn close_overlay_inner(app: &AppHandle) {
     let state = app.state::<AppState>();
-    let info = state.overlay.lock().unwrap().take();
+    let info = state.overlay.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(info) = info {
         if let Some(wv) = app.get_webview(&info.label) {
             // 预热浮层（地址栏建议 / 更多菜单）不销毁，只隐藏：
@@ -4419,7 +4951,7 @@ fn show_warm(app: &AppHandle, kind: &str, x: f64, y: f64, w: f64, h: f64) -> boo
     let Some(wv) = app.get_webview(&label) else { return false };
     let state = app.state::<AppState>();
     // 先把当前浮层收掉（可能是别类型的，比如标签列表）
-    let prev = state.overlay.lock().unwrap().take();
+    let prev = state.overlay.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(prev) = prev {
         if prev.label != label {
             if let Some(pwv) = app.get_webview(&prev.label) {
@@ -4447,7 +4979,7 @@ fn show_warm(app: &AppHandle, kind: &str, x: f64, y: f64, w: f64, h: f64) -> boo
             size: LogicalSize::new(w, h).into(),
         });
     }
-    *state.overlay.lock().unwrap() = Some(OverlayState {
+    *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(OverlayState {
         label: label.clone(),
         kind: kind.to_string(),
         x,
@@ -4482,6 +5014,8 @@ fn close_webview_now(app: &AppHandle, label: &str) {
     if let Some(wv) = app.get_webview(label) {
         let _ = wv.close();
     }
+    // 同步清理可见性跟踪，避免集合残留已销毁的 label
+    app.state::<AppState>().visible_webviews.lock().unwrap_or_else(|e| e.into_inner()).remove(label);
 }
 
 /// 把关闭动作排进创建队列（主线程/命令回调里一律用这个）
@@ -4546,7 +5080,7 @@ fn create_popup(
             });
         }
     }
-    *state.overlay.lock().unwrap() = Some(OverlayState {
+    *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(OverlayState {
         label,
         kind: kind.to_string(),
         x,
@@ -4651,7 +5185,7 @@ fn open_tablist(app: AppHandle) {
             close_overlay_inner(app);
             return;
         }
-        let (x, y, w, h) = { *state.layout.lock().unwrap() };
+        let (x, y, w, h) = { *state.layout.lock().unwrap_or_else(|e| e.into_inner()) };
         // 参考夸克的标签管理页：面板要够大，位置在中上（不要垂直居中），
         // 四周留白给阴影，否则 webview 的矩形边界会把阴影裁成硬边。
         let ow = (w * 0.78).clamp(900.0, 1300.0);
@@ -4695,7 +5229,7 @@ fn open_quickbar_inner(app: &AppHandle, x: f64, y: f64, width: f64, height: f64)
 fn push_suggest(app: AppHandle, q: String) {
     let state = app.state::<AppState>();
     let label = {
-        let guard = state.overlay.lock().unwrap();
+        let guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_ref() {
             Some(i) if i.kind == "quickbar" => Some(i.label.clone()),
             _ => None,
@@ -4719,7 +5253,7 @@ fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
     // 用创建时记下的逻辑坐标，别去读 bounds()：那是物理像素，
     // 拿 to_logical(1.0) 转一次再当 Logical 用，尺寸会越改越偏。
     let target = {
-        let mut guard = state.overlay.lock().unwrap();
+        let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
         match guard.as_mut() {
             Some(i) if i.label == me => {
                 i.height = h;
@@ -4733,18 +5267,18 @@ fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
         // 面板高度变化时保持「中上」位置：顶部偏移按内容区高度取 3%（至少 12px），
         // 不能垂直居中，否则窗口一矮面板会往下掉。
         let (cy, ch) = {
-            let l = state.layout.lock().unwrap();
+            let l = state.layout.lock().unwrap_or_else(|e| e.into_inner());
             (l.1, l.3)
         };
         y = cy + (ch * 0.03).max(12.0);
-        let mut guard = state.overlay.lock().unwrap();
+        let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(i) = guard.as_mut() {
             if i.label == me { i.y = y; }
         }
     }
     // 钳制到窗口内：超出窗口底边的部分既看不到也滚不到
     let h_fit = h.min(popup_max_h(&app, y));
-    let mut guard = state.overlay.lock().unwrap();
+    let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(i) = guard.as_mut() {
         if i.label == me { i.height = h_fit; }
     }
@@ -4801,14 +5335,14 @@ fn open_ctxmenu_inner(app: &AppHandle, x: f64, y: f64, width: f64, items: Vec<Ct
 #[cfg(desktop)]
 fn open_ctxmenu(app: AppHandle, x: f64, y: f64, width: f64, items: Vec<CtxMenuItem>) {
     let state = app.state::<AppState>();
-    *state.ctx_items.lock().unwrap() = items.clone();
+    *state.ctx_items.lock().unwrap_or_else(|e| e.into_inner()) = items.clone();
     spawn_create(&app, move |app| open_ctxmenu_inner(app, x, y, width, items));
 }
 
 #[tauri::command]
 #[cfg(desktop)]
 fn get_ctxmenu(state: State<'_, AppState>) -> Vec<CtxMenuItem> {
-    state.ctx_items.lock().unwrap().clone()
+    state.ctx_items.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// 右键菜单项被点击：先把动作转给 chrome（它持有标签/书签状态），再收起浮层。
@@ -4834,6 +5368,8 @@ fn ctxmenu_pick(app: AppHandle, action: String) {
             .unwrap()
             .as_ref()
             .map(|i| i.label.clone());
+        // 若 chrome 在回调里开了新浮层（如"管理全部书签"），overlay.label 已变，不关新浮层；
+        // 否则关掉当前 ctx 菜单。create_popup 自身也会关旧浮层，两处幂等。
         if still == cur {
             close_overlay_inner(app);
         }
@@ -4861,6 +5397,7 @@ fn win_toggle_maximize(app: AppHandle) {
         };
     }
 }
+
 
 #[tauri::command]
 #[cfg(desktop)]
@@ -4890,12 +5427,18 @@ fn show_main_window(app: &AppHandle) {
 const UPDATE_API_URL: &str =
     "https://api.github.com/repos/wangtongxue1/trawl/releases/latest";
 
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Clone)]
 struct UpdateInfo {
     has_update: bool,
     latest: String,
     url: String,
     notes: String,
+    /// 可应用内下载的安装包直链；为空表示无合适产物
+    asset_url: String,
+    asset_name: String,
+    asset_size: u64,
+    /// nsis / msi / portable / dmg / ""
+    installer_kind: String,
 }
 
 fn version_is_newer(latest: &str, current: &str) -> bool {
@@ -4925,11 +5468,15 @@ fn check_update() -> UpdateInfo {
 
 #[cfg(desktop)]
 fn check_update_impl() -> UpdateInfo {
-    let fallback = UpdateInfo {
+    let fallback = || UpdateInfo {
         has_update: false,
         latest: String::new(),
         url: String::new(),
         notes: "暂时无法获取更新信息（可能是网络原因，或更新源尚未公开）".into(),
+        asset_url: String::new(),
+        asset_name: String::new(),
+        asset_size: 0,
+        installer_kind: String::new(),
     };
     let client = match reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
@@ -4937,7 +5484,7 @@ fn check_update_impl() -> UpdateInfo {
         .build()
     {
         Ok(c) => c,
-        Err(_) => return fallback,
+        Err(_) => return fallback(),
     };
     let resp = match client
         .get(UPDATE_API_URL)
@@ -4945,22 +5492,60 @@ fn check_update_impl() -> UpdateInfo {
         .send()
     {
         Ok(r) => r,
-        Err(_) => return fallback,
+        Err(_) => return fallback(),
     };
     if !resp.status().is_success() {
-        return fallback;
+        return fallback();
+    }
+    #[derive(serde::Deserialize)]
+    struct RelAsset {
+        name: String,
+        browser_download_url: String,
+        #[serde(default)]
+        size: u64,
     }
     #[derive(serde::Deserialize)]
     struct Rel {
         tag_name: String,
         html_url: String,
+        #[serde(default)]
+        assets: Vec<RelAsset>,
     }
     let rel: Rel = match resp.json() {
         Ok(r) => r,
-        Err(_) => return fallback,
+        Err(_) => return fallback(),
     };
     let current = env!("CARGO_PKG_VERSION");
     let has = version_is_newer(&rel.tag_name, current);
+    // 优先可静默安装的 Windows 包：NSIS setup.exe > MSI > 便携 zip；macOS 用 dmg
+    let mut picked: Option<(&RelAsset, &str)> = None;
+    for a in &rel.assets {
+        let n = a.name.to_lowercase();
+        #[cfg(target_os = "windows")]
+        let kind = if n.contains("setup.exe") && !n.contains("portable") {
+            Some("nsis")
+        } else if n.ends_with(".msi") {
+            Some("msi")
+        } else if n.ends_with("-windows-x64-portable.zip") {
+            Some("portable")
+        } else {
+            None
+        };
+        #[cfg(target_os = "macos")]
+        let kind = if n.ends_with(".dmg") { Some("dmg") } else { None };
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        let kind: Option<&str> = None;
+        if let Some(k) = kind {
+            let rank = |x: &str| match x { "nsis" => 3, "msi" => 2, "portable" => 1, _ => 0 };
+            if picked.map_or(true, |(_, pk)| rank(k) > rank(pk)) {
+                picked = Some((a, k));
+            }
+        }
+    }
+    let (asset_url, asset_name, asset_size, installer_kind) = match picked {
+        Some((a, k)) => (a.browser_download_url.clone(), a.name.clone(), a.size, k.to_string()),
+        None => (String::new(), String::new(), 0, String::new()),
+    };
     UpdateInfo {
         has_update: has,
         latest: rel.tag_name.trim_start_matches('v').to_string(),
@@ -4970,7 +5555,138 @@ fn check_update_impl() -> UpdateInfo {
         } else {
             format!("当前已是最新版本 v{}", current)
         },
+        asset_url,
+        asset_name,
+        asset_size,
+        installer_kind,
     }
+}
+
+/// 安装更新包：NSIS 静默 /S；MSI 走 msiexec /qn；zip/dmg 只打开所在文件夹。
+#[cfg(desktop)]
+fn install_update_inner(app: &AppHandle, path: &str, kind: &str) -> bool {
+    #[cfg(windows)]
+    {
+        if kind == "nsis" || path.to_lowercase().ends_with(".exe") {
+            use windows::core::HSTRING;
+            use windows::Win32::UI::Shell::ShellExecuteW;
+            use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
+            let file = HSTRING::from(path);
+            let op = HSTRING::from("open");
+            let params = HSTRING::from("/S");
+            let ok = unsafe { ShellExecuteW(None, &op, &file, &params, None, SHOW_WINDOW_CMD(1)) }.0 as i32 > 32;
+            if ok { return true; }
+        }
+        if kind == "msi" || path.to_lowercase().ends_with(".msi") {
+            let ok = std::process::Command::new("msiexec.exe")
+                .arg("/i").arg(path).arg("/qn").arg("/norestart")
+                .spawn().is_ok();
+            if ok { return true; }
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if std::process::Command::new("open").arg(path).spawn().is_ok() { return true; }
+    }
+    let _ = app;
+    // 便携包 / 非安装包：打开所在文件夹交给用户手动处理
+    let _ = reveal_download(path.to_string());
+    false
+}
+
+/// 应用内下载更新包：下到系统临时目录，进度复用下载面板，完成后询问是否安装。
+#[cfg(desktop)]
+fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
+    if info.asset_url.is_empty() { return; }
+    let dest = std::env::temp_dir().join(&info.asset_name);
+    std::thread::spawn(move || {
+        let client = match reqwest::blocking::Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .user_agent("trawl-browser")
+            .build() {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        let mut resp = match client.get(&info.asset_url).send() {
+            Ok(r) if r.status().is_success() => r,
+            Ok(r) => {
+                debug_log(&format!("更新包下载失败 status={}", r.status().as_u16()));
+                return;
+            }
+            Err(e) => {
+                debug_log(&format!("更新包下载失败: {}", e));
+                return;
+            }
+        };
+        let total = resp.content_length().unwrap_or(info.asset_size);
+        let id = gen_id("upd");
+        let dest_s = dest.display().to_string();
+        {
+            let st = app.state::<AppState>();
+            st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone(), std::sync::Arc::new(AtomicBool::new(false)));
+            st.downloads.lock().unwrap_or_else(|e| e.into_inner()).push(DownloadInfo {
+                url: info.asset_url.clone(), state: "started".into(), path: dest_s.clone(),
+                received: 0, total, ts: now_ts(), id: id.clone(), error: String::new(),
+            });
+        }
+        push_state(&app);
+        use std::io::{Read, Write};
+        let mut file = match std::fs::File::create(&dest) {
+            Ok(f) => f,
+            Err(e) => { debug_log(&format!("更新包写盘失败: {}", e)); return; }
+        };
+        let mut received: u64 = 0;
+        let mut last = std::time::Instant::now();
+        let mut buf = vec![0u8; 128 * 1024];
+        loop {
+            match resp.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    if let Err(e) = file.write_all(&buf[..n]) { debug_log(&format!("更新包写盘失败: {}", e)); return; }
+                    received += n as u64;
+                    if last.elapsed().as_millis() >= 300 {
+                        if let Some(d) = app.state::<AppState>().downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
+                            d.received = received; d.total = total;
+                        }
+                        push_state(&app);
+                        last = std::time::Instant::now();
+                    }
+                }
+                Err(e) => { debug_log(&format!("更新包读取失败: {}", e)); return; }
+            }
+        }
+        let _ = file.flush();
+        {
+            let st = app.state::<AppState>();
+            st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(d) = list.iter_mut().find(|d| d.id == id) {
+                d.state = "done".into(); d.received = received; d.total = total; d.ts = now_ts();
+            }
+        }
+        push_state(&app);
+        let _ = app.emit_to(CHROME_LABEL, "update-downloaded", serde_json::json!({ "path": dest_s, "name": info.asset_name, "kind": info.installer_kind }));
+        if ask_native(&app, "更新已下载", &format!("{} 已下载完成。\n安装程序可能需要管理员权限。\n\n现在安装吗？", info.asset_name), "立即安装", "稍后安装") {
+            install_update_inner(&app, &dest_s, &info.installer_kind);
+        }
+    });
+}
+
+/// 前端主动触发：检查并应用内下载更新包
+#[tauri::command]
+#[cfg(desktop)]
+fn start_update_download(app: AppHandle) -> bool {
+    let info = check_update_impl();
+    if !info.has_update || info.asset_url.is_empty() { return false; }
+    spawn_update_download(app, info);
+    true
+}
+
+/// 前端下载面板「安装」按钮
+#[tauri::command]
+#[cfg(desktop)]
+fn install_update(app: AppHandle, path: String, kind: String) -> bool {
+    install_update_inner(&app, &path, &kind)
 }
 
 /// 「以后再说」：记住被跳过的版本，本次不再弹启动提醒
@@ -4978,10 +5694,10 @@ fn check_update_impl() -> UpdateInfo {
 fn skip_update(app: AppHandle, version: String) {
     let state = app.state::<AppState>();
     {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         s.update_skipped = version;
     }
-    let snap = state.settings.lock().unwrap().clone();
+    let snap = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&snap) {
         if let Err(e) = write_atomic(&data_root().join(SETTINGS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
@@ -5021,7 +5737,8 @@ fn open_external(app: AppHandle, url: String) {
     }
 }
 
-/// 启动 3 秒后后台检查更新；有新版本且用户没跳过该版本时通知 chrome 弹提示
+/// 启动 3 秒后后台检查更新；有新版本且用户没跳过该版本时弹原生确认框。
+/// 原生对话框由系统管理层级，不会被首页 tab webview 覆盖（DOM 横幅会）。
 #[cfg(desktop)]
 fn startup_update_check(app: AppHandle) {
     std::thread::spawn(move || {
@@ -5032,13 +5749,35 @@ fn startup_update_check(app: AppHandle) {
         }
         let skipped = {
             let st = app.state::<AppState>();
-            let s = st.settings.lock().unwrap();
+            let s = st.settings.lock().unwrap_or_else(|e| e.into_inner());
             s.update_skipped.clone()
         };
         if skipped == info.latest {
             return;
         }
-        let _ = app.emit_to(CHROME_LABEL, "update-available", &info);
+        let notes = info.notes.trim();
+        let note_text = if notes.is_empty() {
+            String::new()
+        } else {
+            let n: String = notes.chars().take(300).collect();
+            format!("\n\n更新说明：{}", n)
+        };
+        let message = format!(
+            "发现新版本 v{}。\n{}{}\n\n点「下载并安装」直接在应用内下载安装包，或「以后再说」跳过此版本。",
+            info.latest,
+            note_text,
+            if notes.chars().count() > 300 { "…" } else { "" }
+        );
+        if ask_native(&app, "发现新版本", &message, "下载并安装", "以后再说") {
+            if info.asset_url.is_empty() {
+                open_external(app.clone(), info.url.clone());
+            } else {
+                spawn_update_download(app.clone(), info.clone());
+                let _ = app.emit_to(CHROME_LABEL, "open-downloads", serde_json::json!({}));
+            }
+        } else {
+            skip_update(app.clone(), info.latest.clone());
+        }
     });
 }
 
@@ -5049,11 +5788,11 @@ fn startup_update_check(app: AppHandle) {
 #[cfg(desktop)]
 fn smart_organize(app: AppHandle) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
     // 先只读收集分组，避免边遍历边改
     let mut groups: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     {
-        let tabs = state.tabs.lock().unwrap();
+        let tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         for t in tabs.iter() {
             if t.workspace_id != ws || t.pinned || t.folder_id.is_some() {
                 continue;
@@ -5082,7 +5821,7 @@ fn smart_organize(app: AppHandle) {
             continue;
         }
         let existing = {
-            let folders = state.folders.lock().unwrap();
+            let folders = state.folders.lock().unwrap_or_else(|e| e.into_inner());
             folders
                 .iter()
                 .find(|f| f.workspace_id == ws && f.name == host)
@@ -5090,14 +5829,14 @@ fn smart_organize(app: AppHandle) {
         };
         let fid = existing.unwrap_or_else(|| {
             let id = gen_id("folder");
-            state.folders.lock().unwrap().push(Folder {
+            state.folders.lock().unwrap_or_else(|e| e.into_inner()).push(Folder {
                 id: id.clone(),
                 name: host.clone(),
                 workspace_id: ws.clone(),
             });
             id
         });
-        let mut tabs = state.tabs.lock().unwrap();
+        let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         for t in tabs.iter_mut() {
             if ids.contains(&t.id) {
                 t.folder_id = Some(fid.clone());
@@ -5112,8 +5851,8 @@ fn smart_organize(app: AppHandle) {
 #[cfg(desktop)]
 fn sort_tabs(app: AppHandle, mode: String) {
     let state = app.state::<AppState>();
-    let ws = state.active_workspace.lock().unwrap().clone();
-    let mut tabs = state.tabs.lock().unwrap();
+    let ws = state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
     // 固定标签、文件夹内的标签保持原位，只排序当前工作区“散装”标签
     let mut loose: Vec<usize> = tabs
         .iter()
@@ -5162,11 +5901,11 @@ fn host_key(url: &str) -> String {
 fn toggle_vertical_tabs(app: AppHandle) {
     let state = app.state::<AppState>();
     {
-        let mut s = state.settings.lock().unwrap();
+        let mut s = state.settings.lock().unwrap_or_else(|e| e.into_inner());
         s.vertical_tabs = !s.vertical_tabs;
     }
     // 立刻落盘，避免改完关窗丢失
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&settings) {
         if let Err(e) = write_atomic(&data_root().join(SETTINGS_FILE), &json) { debug_log(&format!("写盘失败: {}", e)); }
     }
@@ -5184,8 +5923,14 @@ fn open_standalone_window(app: AppHandle, incognito: bool) {
     } else {
         versioned_url("newtab.html")
     };
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .expect("应用图标缺失（打包配置未包含 icon）");
     let _ = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.parse().expect("standalone url")))
         .title(title)
+        .icon(icon)
+        .expect("设置窗口图标失败")
         .inner_size(1000.0, 720.0)
         .min_inner_size(480.0, 360.0)
         .build();
@@ -5197,9 +5942,9 @@ fn open_standalone_window(app: AppHandle, incognito: bool) {
 #[cfg(desktop)]
 fn zoom_page(app: AppHandle, delta: f64) {
     let state = app.state::<AppState>();
-    let Some(id) = state.active_tab.lock().unwrap().clone() else { return };
+    let Some(id) = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
     let zoom = {
-        let mut tabs = state.tabs.lock().unwrap();
+        let mut tabs = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
         match tabs.iter_mut().find(|t| t.id == id) {
             Some(t) => {
                 t.zoom = if delta == 0.0 { 1.0 } else { (t.zoom + delta).clamp(0.5, 2.0) };
@@ -5218,7 +5963,7 @@ fn zoom_page(app: AppHandle, delta: f64) {
 
 #[tauri::command]
 fn get_downloads(state: State<'_, AppState>) -> Vec<DownloadInfo> {
-    let mut list = state.downloads.lock().unwrap().clone();
+    let mut list = state.downloads.lock().unwrap_or_else(|e| e.into_inner()).clone();
     list.reverse();
     list
 }
@@ -5226,8 +5971,22 @@ fn get_downloads(state: State<'_, AppState>) -> Vec<DownloadInfo> {
 #[tauri::command]
 fn clear_downloads(app: AppHandle) {
     let state = app.state::<AppState>();
-    state.downloads.lock().unwrap().retain(|d| d.state == "started");
+    state.downloads.lock().unwrap_or_else(|e| e.into_inner()).retain(|d| d.state == "started");
     push_state(&app);
+}
+
+/// 删除单条下载记录（进行中的不允许删，避免任务失控）
+#[tauri::command]
+#[cfg(desktop)]
+fn delete_download(app: AppHandle, id: String) -> bool {
+    let st = app.state::<AppState>();
+    let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
+    let before = list.len();
+    list.retain(|d| d.id != id || d.state == "started");
+    let changed = list.len() != before;
+    drop(list);
+    if changed { push_state(&app); }
+    changed
 }
 
 /// 取消指定下载：置取消令牌，下载线程在读取循环里轮询退出、清理临时文件并标记 failed
@@ -5237,7 +5996,7 @@ fn download_cancel(app: AppHandle, id: String) -> bool {
     let st = app.state::<AppState>();
     // 绑到局部变量，确保 MutexGuard 临时量在 st 之前释放（否则尾部表达式借用冲突）
     let found = {
-        let tokens = st.cancel_tokens.lock().unwrap();
+        let tokens = st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(flag) = tokens.get(&id) {
             flag.store(true, Ordering::Relaxed);
             true
@@ -5254,7 +6013,7 @@ fn download_cancel(app: AppHandle, id: String) -> bool {
 fn download_retry(app: AppHandle, url: String) -> bool {
     let st = app.state::<AppState>();
     let dest = {
-        let list = st.downloads.lock().unwrap();
+        let list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
         list.iter()
             .rev()
             .find(|d| d.url == url && !d.path.is_empty())
@@ -5291,12 +6050,13 @@ struct BackupPayload {
     exported_at: u64,
     history: Vec<HistoryEntry>,
     bookmarks: Vec<Bookmark>,
+    #[serde(default)]
     passwords: Vec<PwRecord>,
     settings: Settings,
     downloads: Vec<DownloadInfo>,
 }
 
-/// 导出备份：历史/书签/密码/设置/下载 -> 下载目录 trawl-backup-<时间戳>.json，返回绝对路径；失败返回空串
+/// 导出备份：历史/书签/设置/下载 -> 下载目录 trawl-backup-<时间戳>.json，返回绝对路径；失败返回空串
 #[tauri::command]
 #[cfg(desktop)]
 fn export_backup(app: AppHandle) -> String {
@@ -5304,11 +6064,11 @@ fn export_backup(app: AppHandle) -> String {
     let payload = BackupPayload {
         version: 1,
         exported_at: now_ts(),
-        history: st.history.lock().unwrap().clone(),
-        bookmarks: st.bookmarks.lock().unwrap().clone(),
+        history: st.history.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        bookmarks: st.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         passwords: load_pw_records(),
-        settings: st.settings.lock().unwrap().clone(),
-        downloads: st.downloads.lock().unwrap().clone(),
+        settings: st.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
+        downloads: st.downloads.lock().unwrap_or_else(|e| e.into_inner()).clone(),
     };
     let json = match serde_json::to_string_pretty(&payload) {
         Ok(j) => j,
@@ -5366,7 +6126,7 @@ fn import_backup(app: AppHandle, path: String) -> bool {
     let st = app.state::<AppState>();
     // 历史：按 url 去重，同 url 保留较新的 ts
     {
-        let mut list = st.history.lock().unwrap();
+        let mut list = st.history.lock().unwrap_or_else(|e| e.into_inner());
         for h in payload.history {
             if let Some(old) = list.iter_mut().find(|x| x.url == h.url) {
                 if h.ts > old.ts { *old = h; }
@@ -5381,7 +6141,7 @@ fn import_backup(app: AppHandle, path: String) -> bool {
     }
     // 书签：按 url 去重
     {
-        let mut list = st.bookmarks.lock().unwrap();
+        let mut list = st.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         for b in payload.bookmarks {
             if !list.iter().any(|x| x.url == b.url) { list.push(b); }
         }
@@ -5389,18 +6149,18 @@ fn import_backup(app: AppHandle, path: String) -> bool {
     // 密码：按 site + username 去重（blob 为 DPAPI/钥匙串密文，仅同机同账户可解）
     {
         let mut list = load_pw_records();
-        for p in payload.passwords {
-            if !list.iter().any(|x| x.site == p.site && x.username == p.username) {
-                list.push(p);
+        for pw in payload.passwords {
+            if !list.iter().any(|x| x.site == pw.site && x.username == pw.username) {
+                list.push(pw);
             }
         }
         save_pw_records(&list);
     }
     // 设置：用户主动导入，以备份为准整体覆盖
-    *st.settings.lock().unwrap() = payload.settings;
+    *st.settings.lock().unwrap_or_else(|e| e.into_inner()) = payload.settings;
     // 下载：按 url + ts 去重
     {
-        let mut list = st.downloads.lock().unwrap();
+        let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
         for d in payload.downloads {
             if !list.iter().any(|x| x.url == d.url && x.ts == d.ts) {
                 list.push(d);
@@ -5414,7 +6174,7 @@ fn import_backup(app: AppHandle, path: String) -> bool {
     // 持久化（下载记录本应用不单独落盘，保留在内存并推送状态）
     save_history(&st);
     save_bookmarks(&st);
-    let settings = st.settings.lock().unwrap().clone();
+    let settings = st.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Ok(json) = serde_json::to_string(&settings) {
         if let Err(e) = write_atomic(&data_root().join(SETTINGS_FILE), &json) {
             debug_log(&format!("写盘失败: {}", e));
@@ -5429,7 +6189,7 @@ fn import_backup(app: AppHandle, path: String) -> bool {
 #[tauri::command]
 #[cfg(desktop)]
 fn get_initial_history_count(state: State<'_, AppState>) -> usize {
-    state.history.lock().unwrap().len()
+    state.history.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 
 /// 当前页调起系统打印对话框（等同 Ctrl+P）
@@ -5437,7 +6197,7 @@ fn get_initial_history_count(state: State<'_, AppState>) -> usize {
 #[cfg(desktop)]
 fn print_page(app: AppHandle) {
     let state = app.state::<AppState>();
-    let id = state.active_tab.lock().unwrap().clone();
+    let id = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = id {
         if let Some(wv) = app.get_webview(&id) {
             let _ = wv.eval("window.print()");
@@ -5570,7 +6330,7 @@ fn clear_browsing_data(
     });
 
     if history {
-        let mut list = state.history.lock().unwrap();
+        let mut list = state.history.lock().unwrap_or_else(|e| e.into_inner());
         let before = list.len();
         list.retain(|h| h.ts < cutoff);
         result["history"] = serde_json::json!(before - list.len());
@@ -5580,7 +6340,7 @@ fn clear_browsing_data(
     }
 
     if downloads {
-        let mut list = state.downloads.lock().unwrap();
+        let mut list = state.downloads.lock().unwrap_or_else(|e| e.into_inner());
         let before = list.len();
         // 与 history 分支同语义：删除 cutoff 之后（所选时间范围内）的已完成/失败记录，
         // 保留范围外的旧记录 + 进行中的任务。hours=0 时 cutoff=0，仅留 started。
@@ -5709,7 +6469,7 @@ const MOD_ALT_NR: u32 = 0x0001 | 0x4000;
 const MOD_CTRL_NR: u32 = 0x0002 | 0x4000;
 const MOD_CTRL_SHIFT_NR: u32 = 0x0002 | 0x0004 | 0x4000;
 
-const HOTKEYS: [(i32, u32, u32); 19] = [
+const HOTKEYS: [(i32, u32, u32); 21] = [
     (1, MOD_CTRL_NR, b'T' as u32),
     (2, MOD_CTRL_NR, b'H' as u32),
     (3, MOD_CTRL_NR, b'F' as u32),
@@ -5732,6 +6492,8 @@ const HOTKEYS: [(i32, u32, u32); 19] = [
     // Ctrl+Shift+T 恢复最近关闭标签；Ctrl+Shift+L 标签列表。
     (18, MOD_CTRL_SHIFT_NR, b'T' as u32),
     (19, MOD_CTRL_SHIFT_NR, b'L' as u32),
+    (20, 0, 0x7A), // VK_F11 全屏切换（无修饰键）
+    (21, 0, 0x7B), // VK_F12 开发者工具（无修饰键）
 ];
 
 /// 非 Windows 平台：热键依赖 Win32 RegisterHotKey，暂不提供
@@ -5808,17 +6570,22 @@ fn start_global_hotkeys(app: AppHandle) {
                         17 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tab_prev" })); }
                         18 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "reopen_tab" })); }
                         19 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tablist" })); }
+                        20 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "fullscreen" })); }
+                        21 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "devtools" })); }
                         _ => {}
                     }
                 }
                 WM_HOTKEYS_ON => {
+                    // 先注销全部再注册：否则已注册成功的键会返回 ALREADY_REGISTERED，
+                    // 被误当成失败刷屏（窗口每次聚焦都会走到这里）。
+                    for (id, _, _) in HOTKEYS {
+                        let _ = unsafe { UnregisterHotKey(None, id) };
+                    }
                     for (id, mods, vk) in HOTKEYS {
-                        let ok = unsafe {
-                            RegisterHotKey(None, id, HOT_KEY_MODIFIERS(mods), vk).is_ok()
+                        let _ = unsafe {
+                            RegisterHotKey(None, id, HOT_KEY_MODIFIERS(mods), vk)
                         };
-                        if !ok {
-                            debug_log(&format!("hotkey register failed id={}", id));
-                        }
+                        // 注册失败是常态（F12 常被系统占用），静默跳过，不刷日志
                     }
                 }
                 WM_HOTKEYS_OFF => {
@@ -5854,12 +6621,18 @@ fn desktop_run() {
     let app = tauri::Builder::default()
         // 单实例：两个实例会共享同一份数据目录与 WebView2 缓存，会话互相覆盖、窗口互相抢焦点。
         // 第二次启动时把已有窗口提到前台，然后本进程退出。
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             use tauri::Manager;
             if let Some(w) = app.get_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
                 let _ = w.set_focus();
+            }
+            // 第二个实例带 URL 启动时，把网址交给已运行的实例在新标签打开
+            for arg in argv.iter().skip(1) {
+                if arg.starts_with("http://") || arg.starts_with("https://") || arg.starts_with("trawl://") {
+                    navigate_new_tab(app.clone(), arg.clone());
+                }
             }
         }))
         // 文件选择器：导入书签/密码/备份时让用户挑文件（desktop_run 已 cfg(desktop) 门控）
@@ -5873,12 +6646,12 @@ fn desktop_run() {
             new_tab,
             open_internal,
             page_pressed,
+            report_favicon,
             close_tabs,
             close_all_tabs_and_newtab,
             set_pins,
             close_other_tabs,
             duplicate_tab,
-            adjust_split_ratio,
             activate_tab,
             close_tab_cmd,
             reopen_tab,
@@ -5888,12 +6661,6 @@ fn desktop_run() {
             delete_folder,
             rename_folder,
             move_tab_to_folder,
-            open_glance,
-            close_glance,
-            promote_glance,
-            toggle_split,
-            exit_split,
-            toggle_split_orientation,
             toggle_bookmark,
             remove_bookmark,
             create_bookmark_folder,
@@ -5925,13 +6692,14 @@ fn desktop_run() {
             open_default_apps,
             get_extensions,
             save_extensions,
-            load_unpacked_ext,
             toggle_translate,
             translate_text,
             import_bookmarks,
             pw_list,
             pw_match,
             pw_reveal,
+            pw_request_fill,
+            pw_request_save,
             pw_check,
             pw_confirm_insecure,
             pw_add,
@@ -5956,6 +6724,7 @@ fn desktop_run() {
             get_downloads,
             clear_downloads,
             download_cancel,
+            delete_download,
             download_retry,
             export_backup,
             import_backup,
@@ -5978,6 +6747,8 @@ fn desktop_run() {
             check_update,
             skip_update,
             open_external,
+            start_update_download,
+            install_update,
             smart_organize,
             sort_tabs,
             toggle_vertical_tabs,
@@ -6027,14 +6798,21 @@ fn desktop_run() {
                     .build(app)
                     .map_err(|e| format!("创建托盘失败: {e}"))?;
             }
+            let app_icon = app
+                .default_window_icon()
+                .cloned()
+                .expect("应用图标缺失（打包配置未包含 icon）");
             let window = WindowBuilder::new(app, "main")
                 .title("Trawl")
+                .icon(app_icon)?
                 .inner_size(1240.0, 820.0)
                 .min_inner_size(720.0, 480.0)
                 // 无边框：标题栏由 chrome webview 自己画（夸克 / Tabbit 风格），
                 // Windows 下 undecorated_resizing 会自动挂上边缘缩放钩子。
                 .decorations(false)
                 .shadow(true)
+                // 窗口底色跟 chrome 一致（浅灰），避免全屏/启动瞬间露出黑底
+                .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff))
                 .build()
                 .map_err(|e| format!("创建主窗口失败: {e}"))?;
             // 启动居中 + 分辨率适配：默认尺寸不超过主屏的 88%（逻辑像素），
@@ -6059,7 +6837,7 @@ fn desktop_run() {
                 let scale = window.scale_factor().unwrap_or(1.0);
                 let lw = size.width as f64 / scale;
                 let lh = size.height as f64 / scale;
-                *st.layout.lock().unwrap() = (0.0, 0.0, lw, lh);
+                *st.layout.lock().unwrap_or_else(|e| e.into_inner()) = (0.0, 0.0, lw, lh);
             }
             window
                 .add_child(
@@ -6075,6 +6853,9 @@ fn desktop_run() {
                 )
                 .map_err(|e| format!("创建UI webview失败: {e}"))?;
             debug_log("=== setup: chrome webview added ===");
+            // 启动即最大化（保留任务栏，不像真全屏那样遮住 dock）。
+            // 放在 chrome webview 添加之后；尺寸跳变由前端 #fs-veil 遮罩盖住。
+            let _ = window.maximize();
             // 预热浮层放在创建线程里做：add_child 不能在主线程调用
             spawn_create(app.handle(), |app| warm_popups(app));
             Ok(())
@@ -6096,7 +6877,7 @@ fn desktop_run() {
                     let state = app.state::<AppState>();
                     {
                         let scale = window.scale_factor().unwrap_or(1.0);
-                        let mut l = state.layout.lock().unwrap();
+                        let mut l = state.layout.lock().unwrap_or_else(|e| e.into_inner());
                         // 保留 x：竖直标签栏时内容区向右让出 188px，resize 不能把它清零
                         let old_x = l.0;
                         let chrome_h = l.1;
@@ -6123,7 +6904,7 @@ fn desktop_run() {
                     if let Some((label, kind)) = info {
                         if kind == "quickbar" {
                             close_webview_later(&app, label);
-                            *state.overlay.lock().unwrap() = None;
+                            *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = None;
                         } else {
                             let (ox, oy, ow, oh) = overlay_rect(&state, &kind);
                             if let Some(wv) = app.get_webview(&label) {
@@ -6203,27 +6984,25 @@ fn desktop_run() {
             restore_state(app_handle);
             // 启动更新检测（3 秒后后台执行，不打扰启动流程）
             startup_update_check(app_handle.clone());
-            // 重建本地扩展 content_scripts 缓存（登记目录里的文件可能已变化）
-            reload_ext_scripts(app_handle);
             let state = app_handle.state::<AppState>();
-            let has_ws = !state.workspaces.lock().unwrap().is_empty();
+            let has_ws = !state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
             if !has_ws {
-                state.workspaces.lock().unwrap().push(Workspace {
+                state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).push(Workspace {
                     id: "ws-default".into(),
                     name: "日常".into(),
                     icon: "🏠".into(),
                 });
-                state.workspaces.lock().unwrap().push(Workspace {
+                state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).push(Workspace {
                     id: "ws-work".into(),
                     name: "工作".into(),
                     icon: "💼".into(),
                 });
-                state.workspaces.lock().unwrap().push(Workspace {
+                state.workspaces.lock().unwrap_or_else(|e| e.into_inner()).push(Workspace {
                     id: "ws-fun".into(),
                     name: "娱乐".into(),
                     icon: "🎮".into(),
                 });
-                *state.active_workspace.lock().unwrap() = "ws-default".into();
+                *state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()) = "ws-default".into();
             }
             drop(state);
             let active_ws = app_handle
@@ -6372,8 +7151,8 @@ fn mob_init_js() -> String {
 fn mob_emit(app: &AppHandle) {
     let payload = {
         let state = app.state::<AppState>();
-        let tabs = state.mob_tabs.lock().unwrap().clone();
-        let active = state.mob_active.lock().unwrap().clone();
+        let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).clone();
         MobStatePayload { tabs, active }
     };
     let _ = app.emit("mob-state", payload);
@@ -6396,8 +7175,8 @@ fn mob_navigate(app: &AppHandle, url_str: &str) -> Result<(), String> {
 #[tauri::command]
 fn mob_state(app: AppHandle) -> MobStatePayload {
     let state = app.state::<AppState>();
-    let tabs = state.mob_tabs.lock().unwrap().clone();
-    let active = state.mob_active.lock().unwrap().clone();
+    let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).clone();
     MobStatePayload { tabs, active }
 }
 
@@ -6411,11 +7190,11 @@ fn mob_open(app: AppHandle, input: String, new_tab: Option<bool>) -> Result<MobT
         return Err("输入为空".to_string());
     }
     let state = app.state::<AppState>();
-    let settings = state.settings.lock().unwrap().clone();
+    let settings = state.settings.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let target = resolve_input(&input, &settings);
     let id = {
-        let mut tabs = state.mob_tabs.lock().unwrap();
-        let mut act = state.mob_active.lock().unwrap();
+        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut act = state.mob_active.lock().unwrap_or_else(|e| e.into_inner());
         let reuse = !new_tab.unwrap_or(false)
             && act
                 .as_ref()
@@ -6444,7 +7223,7 @@ fn mob_open(app: AppHandle, input: String, new_tab: Option<bool>) -> Result<MobT
     record_history(&state, &target, "");
     mob_navigate(&app, &target)?;
     mob_emit(&app);
-    let tabs = state.mob_tabs.lock().unwrap();
+    let tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
     Ok(tabs
         .iter()
         .find(|t| t.id == id)
@@ -6458,14 +7237,14 @@ fn mob_open(app: AppHandle, input: String, new_tab: Option<bool>) -> Result<MobT
 fn mob_new_tab(app: AppHandle) {
     let state = app.state::<AppState>();
     {
-        let mut tabs = state.mob_tabs.lock().unwrap();
+        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
         tabs.push(MobTab {
             id: gen_id("tab"),
             url: String::new(),
             title: String::new(),
             ts: now_ts(),
         });
-        *state.mob_active.lock().unwrap() = tabs.last().map(|t| t.id.clone());
+        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = tabs.last().map(|t| t.id.clone());
     }
     drop(state);
     let _ = mob_navigate(&app, &mob_home_url());
@@ -6486,7 +7265,7 @@ fn mob_switch_tab(app: AppHandle, id: String) {
             .iter()
             .find(|t| t.id == id)
             .map(|t| t.url.clone());
-        *state.mob_active.lock().unwrap() = Some(id);
+        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
         url
     };
     drop(state);
@@ -6506,11 +7285,11 @@ fn mob_close_tab(app: AppHandle, id: String) {
     let was_active;
     let next_url;
     {
-        let mut tabs = state.mob_tabs.lock().unwrap();
-        was_active = state.mob_active.lock().unwrap().as_deref() == Some(id.as_str());
+        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
+        was_active = state.mob_active.lock().unwrap_or_else(|e| e.into_inner()).as_deref() == Some(id.as_str());
         tabs.retain(|t| t.id != id);
         let next = tabs.iter().rev().find(|t| !t.url.is_empty()).cloned();
-        *state.mob_active.lock().unwrap() = next.as_ref().map(|t| t.id.clone());
+        *state.mob_active.lock().unwrap_or_else(|e| e.into_inner()) = next.as_ref().map(|t| t.id.clone());
         next_url = next.map(|t| t.url);
     }
     drop(state);
@@ -6535,8 +7314,8 @@ fn mob_home(app: AppHandle) {
 fn mob_report(app: AppHandle, url: String, title: String) {
     let state = app.state::<AppState>();
     {
-        let mut tabs = state.mob_tabs.lock().unwrap();
-        let mut act = state.mob_active.lock().unwrap();
+        let mut tabs = state.mob_tabs.lock().unwrap_or_else(|e| e.into_inner());
+        let mut act = state.mob_active.lock().unwrap_or_else(|e| e.into_inner());
         // 优先精确匹配 url（去掉 fragment 后上报），匹配不到就更新活动标签的标题
         let exact = tabs.iter_mut().find(|t| t.url == url);
         if let Some(t) = exact {
@@ -6584,16 +7363,6 @@ fn mobile_run() {
             get_downloads,
             clear_downloads,
             skip_update,
-            pw_list,
-            pw_match,
-            pw_reveal,
-            pw_check,
-            pw_confirm_insecure,
-            pw_add,
-            pw_update,
-            pw_del,
-            pw_import_csv,
-            verify_user_consent,
             get_version,
             debug_msg,
             exit_app,
@@ -6709,7 +7478,7 @@ mod tests {
         </DL><p>
     </DL><p>
 </DL><p>"#;
-        let dir = std::env::temp_dir().join(format!("trawl-html-{}", now_ts()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-html-{}", now_ts()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("bookmarks.html");
         std::fs::write(&f, html).unwrap();
@@ -6736,7 +7505,7 @@ mod tests {
     #[cfg(desktop)]
     #[test]
     fn download_path_dedup() {
-        let dir = std::env::temp_dir().join(format!("trawl-dl-test-{}", now_ts()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-dl-test-{}", now_ts()));
         std::fs::create_dir_all(&dir).unwrap();
         let base = dir.join("setup.exe");
         // 不存在 → 原样返回
@@ -6831,7 +7600,7 @@ mod tests {
 
     #[test]
     fn write_atomic_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("trawl-test-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("t.json");
         if let Err(e) = write_atomic(&f, "{\"a\":1}") { debug_log(&format!("写盘失败: {}", e)); }
@@ -6844,7 +7613,7 @@ mod tests {
 
     #[test]
     fn backup_corrupt_renames_file() {
-        let dir = std::env::temp_dir().join(format!("trawl-bk-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-bk-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("bad.json");
         std::fs::write(&f, "not json").unwrap();
@@ -6866,7 +7635,7 @@ mod encoding_tests {
 
     #[test]
     fn read_json_text_strips_utf8_bom() {
-        let dir = std::env::temp_dir().join(format!("trawl-bom-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-bom-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("bom.json");
         let mut bytes = vec![0xEFu8, 0xBB, 0xBF];
@@ -6879,7 +7648,7 @@ mod encoding_tests {
 
     #[test]
     fn read_json_text_supports_utf16le() {
-        let dir = std::env::temp_dir().join(format!("trawl-u16-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp").join(format!("trawl-u16-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("u16.json");
         let text = "{\"书签\":1}";

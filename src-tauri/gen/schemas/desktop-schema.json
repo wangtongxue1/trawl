@@ -297,6 +297,12 @@
           "markdownDescription": "Enables the delete_bookmark_folder command without any pre-configured scope."
         },
         {
+          "description": "Enables the delete_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-delete-download",
+          "markdownDescription": "Enables the delete_download command without any pre-configured scope."
+        },
+        {
           "description": "Enables the delete_folder command without any pre-configured scope.",
           "type": "string",
           "const": "allow-delete-folder",
@@ -415,6 +421,12 @@
           "type": "string",
           "const": "allow-initial-state",
           "markdownDescription": "Enables the initial_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-install-update",
+          "markdownDescription": "Enables the install_update command without any pre-configured scope."
         },
         {
           "description": "Enables the layout command without any pre-configured scope.",
@@ -675,6 +687,18 @@
           "markdownDescription": "Enables the pw_match command without any pre-configured scope."
         },
         {
+          "description": "Enables the pw_request_fill command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-request-fill",
+          "markdownDescription": "Enables the pw_request_fill command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pw_request_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-request-save",
+          "markdownDescription": "Enables the pw_request_save command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pw_reveal command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pw-reveal",
@@ -735,6 +759,12 @@
           "markdownDescription": "Enables the reopen_tab command without any pre-configured scope."
         },
         {
+          "description": "Enables the report_favicon command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-favicon",
+          "markdownDescription": "Enables the report_favicon command without any pre-configured scope."
+        },
+        {
           "description": "Enables the reset_settings command without any pre-configured scope.",
           "type": "string",
           "const": "allow-reset-settings",
@@ -793,6 +823,12 @@
           "type": "string",
           "const": "allow-sort-tabs",
           "markdownDescription": "Enables the sort_tabs command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the start_update_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-start-update-download",
+          "markdownDescription": "Enables the start_update_download command without any pre-configured scope."
         },
         {
           "description": "Enables the stop_loading command without any pre-configured scope.",
@@ -1017,6 +1053,12 @@
           "markdownDescription": "Denies the delete_bookmark_folder command without any pre-configured scope."
         },
         {
+          "description": "Denies the delete_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-delete-download",
+          "markdownDescription": "Denies the delete_download command without any pre-configured scope."
+        },
+        {
           "description": "Denies the delete_folder command without any pre-configured scope.",
           "type": "string",
           "const": "deny-delete-folder",
@@ -1135,6 +1177,12 @@
           "type": "string",
           "const": "deny-initial-state",
           "markdownDescription": "Denies the initial_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the install_update command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-install-update",
+          "markdownDescription": "Denies the install_update command without any pre-configured scope."
         },
         {
           "description": "Denies the layout command without any pre-configured scope.",
@@ -1395,6 +1443,18 @@
           "markdownDescription": "Denies the pw_match command without any pre-configured scope."
         },
         {
+          "description": "Denies the pw_request_fill command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-request-fill",
+          "markdownDescription": "Denies the pw_request_fill command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pw_request_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-request-save",
+          "markdownDescription": "Denies the pw_request_save command without any pre-configured scope."
+        },
+        {
           "description": "Denies the pw_reveal command without any pre-configured scope.",
           "type": "string",
           "const": "deny-pw-reveal",
@@ -1455,6 +1515,12 @@
           "markdownDescription": "Denies the reopen_tab command without any pre-configured scope."
         },
         {
+          "description": "Denies the report_favicon command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-favicon",
+          "markdownDescription": "Denies the report_favicon command without any pre-configured scope."
+        },
+        {
           "description": "Denies the reset_settings command without any pre-configured scope.",
           "type": "string",
           "const": "deny-reset-settings",
@@ -1513,6 +1579,12 @@
           "type": "string",
           "const": "deny-sort-tabs",
           "markdownDescription": "Denies the sort_tabs command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the start_update_download command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-start-update-download",
+          "markdownDescription": "Denies the start_update_download command without any pre-configured scope."
         },
         {
           "description": "Denies the stop_loading command without any pre-configured scope.",

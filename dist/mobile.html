@@ -146,7 +146,7 @@
     </div>
     <div class="srow"><span>版本</span><span class="val" id="s-ver">—</span></div>
     <div class="srow" id="s-clear"><span class="sdanger">清空浏览历史</span><span class="val">不可恢复</span></div>
-    <div class="snote">这里显示最近打开的网址，点选会切换并重新加载页面。本页暂无「返回上一页」按钮，请使用系统返回手势或浏览器返回键。</div>
+    <div class="snote">点书签或历史会在新标签页打开，点底部「标签」按钮即可回到这里；本页不覆盖当前页面。</div>
   </div>
 
 <script>
@@ -291,7 +291,7 @@ function askConfirm(msg) {
   function renderRows(el, items, isHist) {
     if (!items || !items.length) {
       el.innerHTML = '<div class="empty">暂无内容</div>';
-      el.parentElement.classList.add('hide');
+      el.parentElement.classList.remove('hide');
       return;
     }
     el.parentElement.classList.remove('hide');
@@ -314,7 +314,7 @@ function askConfirm(msg) {
     ev.preventDefault();
     var v = $('q').value.trim();
     if (!v) return;
-    invoke && invoke('mob_open', { input: v, newTab: false }).then(function () {
+    invoke && invoke('mob_open', { input: v, newTab: true }).then(function () {
       $('q').value = '';
       $('q').blur();
     }).catch(function (e) { toast('打开失败：' + String(e)); });
@@ -358,20 +358,23 @@ function askConfirm(msg) {
     settings.theme = t;
     applyTheme(t);
     paintTheme();
-    invoke && invoke('save_settings', { settings: settings }).catch(function () {});
+    invoke && invoke('save_settings', { settings: settings }).catch(function (e) { toast('保存失败：' + String(e)); });
   });
   $('s-clear').addEventListener('click', async function () {
     if (!invoke || !(await askConfirm('清空全部浏览历史？'))) return;
     invoke('clear_history').then(function () {
       loadHistory();
       closeSheet();
-    }).catch(function () {});
+    }).catch(function (e) { toast('清空失败：' + String(e)); });
+  });
+  document.addEventListener('keydown', function (e) {
+    if (sheetOpen && e.key === 'Escape') { e.preventDefault(); closeSheet(); }
   });
 
   // ---- 书签/历史点击 ----
   document.body.addEventListener('click', function (ev) {
     var r = ev.target.closest('.row[data-url]');
-    if (r) invoke && invoke('mob_open', { input: r.getAttribute('data-url'), newTab: false }).catch(function () {});
+    if (r) invoke && invoke('mob_open', { input: r.getAttribute('data-url'), newTab: true }).catch(function (e) { toast('打开失败：' + String(e)); });
   });
 
   // ---- 事件订阅 + 初始快照 ----

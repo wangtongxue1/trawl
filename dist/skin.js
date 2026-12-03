@@ -13,35 +13,27 @@
   'use strict';
 
   var KEY = 'trawl-skin';
+  // 只保留 6 套：其余皮肤若被旧配置存下，valid() 会自动回落到默认 grid
   var LIST = [
-    'aurora', 'fluent', 'arc', 'ink', 'grid',
-    'safari', 'notion', 'linear', 'carbon', 'vscode',
-    'github', 'nord', 'dracula'
+    'aurora', 'arc', 'ink', 'grid',
+    'safari', 'notion'
   ];
 
   // 每套皮肤的标志强调色 [浅色值, 深色值]：皮肤统一接管背景 + 强调色 + 卡片 + 字体，
   // 让换肤在首页一眼可见（不再由独立的 data-accent 割裂控制）。
   var SKIN_ACCENT = {
     aurora:  ['#14b8a6', '#2dd4bf'],
-    fluent:  ['#64748b', '#94a3b8'],
     arc:     ['#a78bfa', '#c4b5fd'],
     ink:     ['#374151', '#9ca3af'],
     grid:    ['#10b981', '#34d399'],
     safari:  ['#3b9ae1', '#60a5fa'],
-    notion:  ['#a8a29e', '#d6d3d1'],
-    linear:  ['#5e6ad2', '#818cf8'],
-    carbon:  ['#64748b', '#94a3b8'],
-    vscode:  ['#3b82f6', '#60a5fa'],
-    github:  ['#57606a', '#8b949e'],
-    nord:    ['#88c0d0', '#8fbcbb'],
-    dracula: ['#bd93f9', '#caa9fa']
+    notion:  ['#a8a29e', '#d6d3d1']
   };
 
   // 皮肤对应的 accent 名：写回 trawl-accent 让 applyTheme() 也读到皮肤色（双保险）
   var SKIN_ACCENT_NAME = {
-    aurora: 'teal', fluent: 'blue', arc: 'purple', ink: 'green', grid: 'green',
-    safari: 'blue', notion: 'lime', linear: 'indigo', carbon: 'blue',
-    vscode: 'blue', github: 'blue', nord: 'teal', dracula: 'purple'
+    aurora: 'teal', arc: 'purple', ink: 'green', grid: 'green',
+    safari: 'blue', notion: 'lime'
   };
 
   function valid(s) { return LIST.indexOf(s) >= 0 ? s : 'grid'; }

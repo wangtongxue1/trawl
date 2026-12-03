@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pw-request-fill"
+description = "Enables the pw_request_fill command without any pre-configured scope."
+commands.allow = ["pw_request_fill"]
+
+[[permission]]
+identifier = "deny-pw-request-fill"
+description = "Denies the pw_request_fill command without any pre-configured scope."
+commands.deny = ["pw_request_fill"]

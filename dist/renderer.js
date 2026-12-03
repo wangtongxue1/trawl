@@ -120,8 +120,13 @@ const BRAND_SVG = {
 };
 
 /** 按 host 返回 { kind:'local'|'brand'|'remote'|'none', value } */
-function iconSource(host) {
+// 页面上报的真实图标：按 tabId 存（同 host 不同子系统的图标不能共享，如达摩 gic/haoban/member）
+const FAVICON_BY_TAB = new Map();   // tabId -> url（标签页专用，优先）
+const FAVICON_OVERRIDE = new Map(); // host -> url（书签栏等无 tabId 场景兜底）
+function iconSource(host, tabId) {
   if (!host) return { kind: 'none' };
+  if (tabId && FAVICON_BY_TAB.has(tabId)) return { kind: 'remote', value: FAVICON_BY_TAB.get(tabId) };
+  if (FAVICON_OVERRIDE.has(host)) return { kind: 'remote', value: FAVICON_OVERRIDE.get(host) };
   if (LOCAL_SITE_ICONS[host]) return { kind: 'local', value: LOCAL_SITE_ICONS[host] };
   for (const key of Object.keys(LOCAL_SITE_ICONS)) {
     if (host.endsWith('.' + key)) return { kind: 'local', value: LOCAL_SITE_ICONS[key] };
@@ -135,8 +140,9 @@ function iconSource(host) {
 const FAVICON_CACHE = new Map();
 
 /** 给容器塞入 favicon：优先本地真实图标，失败回退字母。返回字母元素供 onerror 用。 */
-function fillFavicon(box, host, letterEl, brandBg) {
-  const src = iconSource(host);
+function fillFavicon(box, host, letterEl, brandBg, tabId) {
+  const src = iconSource(host, tabId);
+  const cacheKey = tabId || host;
   if (src.kind === 'local') {
     const img = document.createElement('img');
     img.alt = ''; img.src = src.value; img.style.display = 'none';
@@ -151,24 +157,23 @@ function fillFavicon(box, host, letterEl, brandBg) {
     letterEl.style.display = 'none';
     box.appendChild(wrap);
   } else if (src.kind === 'remote') {
-    // 上次失败过的 host 不再重复请求，直接留字母占位
-    if (FAVICON_CACHE.get(host) === 'fail') return;
+    // 页面上报了真实 icon URL 时，即使之前 /favicon.ico 失败过也允许重试
+    const hasOverride = (tabId && FAVICON_BY_TAB.has(tabId)) || FAVICON_OVERRIDE.has(host);
+    if (FAVICON_CACHE.get(cacheKey) === 'fail' && !hasOverride) return;
     const img = document.createElement('img');
     img.alt = ''; img.src = src.value; img.style.display = 'none';
-    img.onload = () => { FAVICON_CACHE.set(host, 'ok'); if (img.naturalWidth > 1) { letterEl.style.display = 'none'; img.style.display = 'block'; } };
-    img.onerror = () => { FAVICON_CACHE.set(host, 'fail'); img.remove(); };
+    img.onload = () => { FAVICON_CACHE.set(cacheKey, 'ok'); if (img.naturalWidth > 1) { letterEl.style.display = 'none'; img.style.display = 'block'; } };
+    img.onerror = () => { FAVICON_CACHE.set(cacheKey, 'fail'); img.remove(); };
     box.appendChild(img);
   }
 }
 function isInternal(tab) {
   if (!tab) return false;
   return tab.url.startsWith('trawl://') ||
-    tab.url.includes('/newtab.html') || tab.url.includes('/settings.html') ||
-    tab.url.includes('/extensions.html');
+    tab.url.includes('/newtab.html') || tab.url.includes('/settings.html');
 }
 function internalName(tab) {
   if (!tab) return '';
-  if (tab.url.includes('extensions')) return '扩展程序';
   if (tab.url.includes('settings')) return '设置';
   return '新标签页';
 }
@@ -195,7 +200,7 @@ function buildFavicon(tab) {
   // 内部页用带背景的 T；外部站点先用域名首字母，本地/品牌真实图标加载后替换
   letter.textContent = isInternal(tab) ? 'T' : (host ? host.charAt(0).toUpperCase() : '·');
   box.appendChild(letter);
-  if (host && !isInternal(tab)) fillFavicon(box, host, letter, '#24292f');
+  if (host && !isInternal(tab)) fillFavicon(box, host, letter, '#24292f', tab.id);
   return box;
 }
 
@@ -248,7 +253,6 @@ function buildTabEl(tab, pinned) {
   }
 
   el.addEventListener('click', (e) => {
-    if (e.altKey) { invoke('open_glance', { id: tab.id }); return; }
     // 多选修饰键：macOS 用 ⌘+点击，Windows 用 Ctrl+点击
     if (IS_MAC ? e.metaKey : e.ctrlKey) {
       selectedTabs.has(tab.id) ? selectedTabs.delete(tab.id) : selectedTabs.add(tab.id);
@@ -362,8 +366,8 @@ function buildBmItem(b) {
   name.textContent = b.title || host;
   el.appendChild(name);
   if (host) fillFavicon(fav, host, letter, '#24292f');
-  el.onclick = () => invoke('navigate', { input: b.url })
-    .then(() => navPush(state.activeTab, b.url))
+  // 打开书签一律新开标签，不覆盖当前有内容的标签（只有首页按钮才覆盖）
+  el.onclick = () => invoke('navigate_new_tab', { input: b.url })
     .catch((err) => {
       reportError(`navigate FAILED: ${String(err)}`);
       chromeToast('打开书签失败，请检查网址');
@@ -429,7 +433,8 @@ function buildBmFolderChip(node) {
   const el = document.createElement('div');
   el.className = 'bm-folder';
   el.dataset.folder = node.path;
-  el.innerHTML = `<span class="bf-ico">📁</span><span class="bf-name"></span><span class="bf-count">${node.count}</span>`;
+  // 统一线框文件夹图标（不用 emoji，保持简洁）
+  el.innerHTML = `<span class="bf-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></span><span class="bf-name"></span><span class="bf-count">${node.count}</span>`;
   el.querySelector('.bf-name').textContent = node.name;
   el.title = `${node.name}（${node.count} 个书签，点击展开）`;
   el.setAttribute('role', 'button');
@@ -445,8 +450,8 @@ function buildBmFolderChip(node) {
 // 说明：chrome 的 DOM 层会被标签页的原生 webview 盖住，所以下拉必须用独立浮层 webview。
 // 子文件夹点击后再开一层浮层（ctxmenu_pick 会保留新浮层、不误关）。
 function openBmHere(b) {
-  invoke('navigate', { input: b.url })
-    .then(() => navPush(state.activeTab, b.url))
+  // 新开标签打开书签，不覆盖当前有内容的标签
+  invoke('navigate_new_tab', { input: b.url })
     .catch(() => chromeToast('打开书签失败，请检查网址'));
 }
 // 收集目录下所有书签（含子目录）
@@ -573,7 +578,8 @@ function renderBookmarkBar() {
 function tabsSignature() {
   // 签名不含 title：标题变化很频繁（每页导航都变），放进签名会导致整条标签栏全量重建，
   // 悬停/拖拽态全丢。标题改动由 render() 里的轻量同步单独更新文本。
-  return wsTabs().map(t => `${t.id}:${t.pinned}:${t.folderId}:${t.loading}:${t.id === state.activeTab}:${selectedTabs.has(t.id)}`)
+  // 纳入 favicon override 状态：页面真实图标上报后需要重建标签栏才能显示
+  return wsTabs().map(t => `${t.id}:${t.pinned}:${t.folderId}:${t.loading}:${t.id === state.activeTab}:${selectedTabs.has(t.id)}:${FAVICON_BY_TAB.has(t.id) ? 'f' : ''}:${FAVICON_OVERRIDE.has(hostOf(t.url)) ? 'h' : ''}`)
     .concat(state.folders.map(f => `f${f.id}:${f.name}:${expandedFolders.has(f.id)}`))
     .join('|');
 }
@@ -620,7 +626,6 @@ function render() {
     $('#incognito-badge')?.classList.toggle('on', incognito);
   } catch (_) {}
   // 工具栏按钮显隐：可在「设置-外观」开关，也可以右键按钮直接隐藏
-  $('#btn-extensions').classList.toggle('hidden', state.settings?.showExtBtn === false);
   $('#btn-history').classList.toggle('hidden', state.settings?.showHistoryBtn === false);
   try {
     localStorage.setItem('trawl-settings', JSON.stringify(state.settings));
@@ -808,34 +813,45 @@ function showTabContextMenu(e, tab) {
     ], 190);
     return;
   }
+  // 先激活该标签，让 nav_reload 等针对活动标签的命令作用在右键的标签上
+  const activate = () => { if (state.activeTab !== tab.id) invoke('activate_tab', { id: tab.id }); };
   const items = [
-    { label: tab.pinned ? '取消固定' : '固定标签', run: () => invoke('toggle_pin', { id: tab.id }) },
-    { label: 'Glance 预览', key: 'Alt+点击', run: () => invoke('open_glance', { id: tab.id }) },
-    { label: tab.folderId ? '移出文件夹' : '收入新文件夹', run: async () => {
+    // 在右侧新建标签页：显式指定插入位置，不依赖全局设置
+    { label: '在右侧新建标签页', run: () => { activate(); invoke('new_tab', { after: tab.id }); } },
+    { label: tab.folderId ? '移出标签组' : '将标签页添加到新组', run: async () => {
       if (tab.folderId) {
         invoke('move_tab_to_folder', { id: tab.id, folderId: null });
       } else {
-        // 新建时让用户当场命名，避免总是一堆同名的「新文件夹」
-        const name = await promptBox('新文件夹名称', '新文件夹');
+        const name = await promptBox('新标签组名称', '新标签组');
         if (!name || !name.trim()) return;
         invoke('create_folder', { name: name.trim() }).then((fid) => {
           if (fid) invoke('move_tab_to_folder', { id: tab.id, folderId: fid });
         });
       }
     } },
+    { sep: true },
+    { label: '刷新', key: 'Ctrl+R', run: () => { activate(); invoke('nav_reload'); } },
+    { label: '复制标签页', key: 'Ctrl+Shift+K', run: () => invoke('duplicate_tab', { id: tab.id }) },
+    { sep: true },
+    { label: tab.pinned ? '取消固定标签页' : '固定标签页', run: () => invoke('toggle_pin', { id: tab.id }) },
+    { sep: true },
+    { label: '关闭标签页', key: 'Ctrl+W', run: () => invoke('close_tab_cmd', { id: tab.id }) },
+    { label: '关闭其他标签页', disabled: wsTabs().length < 2, run: () => invoke('close_other_tabs', { id: tab.id }) },
+    { label: '关闭右侧标签页', disabled: (() => {
+        const list = wsTabs().filter(t => !t.pinned);
+        return list.findIndex(t => t.id === tab.id) >= list.length - 1;
+      })(), run: () => {
+        const list = wsTabs().filter(t => !t.pinned);
+        const idx = list.findIndex(t => t.id === tab.id);
+        if (idx < 0) return;
+        const ids = list.slice(idx + 1).map(t => t.id);
+        if (ids.length) invoke('close_tabs', { ids });
+      } },
+    { sep: true },
+    { label: '重新打开关闭的标签页', key: 'Ctrl+Shift+T', run: () => invoke('reopen_tab') },
+    { label: '打开垂直标签页', key: 'Ctrl+Shift+,', run: () => invoke('toggle_vertical_tabs') },
   ];
-  const active = activeTab();
-  if (active && active.id !== tab.id) {
-    const inSplit = state.split && state.split.includes(active.id) && state.split.includes(tab.id);
-    items.push({ label: inSplit ? '退出分屏' : '与当前标签分屏', run: () => invoke('toggle_split', { id: tab.id }) });
-  }
-  if (state.split) {
-    items.push({ label: '切换分屏方向', run: () => invoke('toggle_split_orientation') });
-    items.push({ label: '退出分屏', key: 'Esc', run: () => invoke('exit_split') });
-  }
-  items.push({ sep: true });
-  items.push({ label: '关闭标签页', key: 'Ctrl+W', run: () => invoke('close_tab_cmd', { id: tab.id }) });
-  openCtxMenu(e, items, 200);
+  openCtxMenu(e, items, 210);
 }
 
 /** 书签栏右键：编辑书签栏（Edge 风格显示策略） */
@@ -857,7 +873,10 @@ function showBookmarkBarMenu(e) {
   ], 210);
 }
 bookmarkbarEl.addEventListener('contextmenu', (e) => {
+  // 单个书签的右键 menu（打开/删除）由 document 的 .bm-item 监听处理，放行冒泡
+  if (e.target.closest('.bm-item')) return;
   e.preventDefault();
+  e.stopPropagation();  // 书签栏本身的右键：阻断冒泡，避免被 hideContextMenu 清掉动作闭包
   showBookmarkBarMenu(e);
 });
 // 单个书签：额外提供删除
@@ -868,14 +887,17 @@ document.addEventListener('contextmenu', (e) => {
     const url = el.dataset.bmUrl;  // 必须用真实 url，title 是「文件夹/标题\nurl」拼接串（M8）
     if (!url) return;
     openCtxMenu(e, [
-      { label: '打开书签', run: () => invoke('navigate', { input: url }) },
+      { label: '在新标签页中打开书签', run: () => invoke('navigate_new_tab', { input: url }) },
       { sep: true },
       { label: '删除书签', run: async () => {
         if (!(await confirmBox('确定删除这个书签？此操作不可撤销。', '删除书签', '删除'))) return;
         invoke('remove_bookmark', { url }).catch(() => chromeToast('删除书签失败，请重试'));
       } },
     ], 172);
-  } else if (!e.target.closest('.tab') && !e.target.closest('.folder-chip')) {
+  } else if (!e.target.closest('.tab') && !e.target.closest('.folder-chip')
+             && !e.target.closest('#bookmarkbar') && !e.target.closest('.bookmark-bar')) {
+    // 书签栏右键由 bookmarkbarEl 自己的 contextmenu 监听处理（"管理全部书签"等），
+    // 这里不能再 hideContextMenu()，否则会把刚注册的动作闭包 clear 掉、菜单被关 → 点击没反应。
     hideContextMenu();
   }
 });
@@ -887,7 +909,6 @@ const openHistory = () => invoke('ui_action', { what: 'history' });
 const openBookmarks = () => invoke('ui_action', { what: 'bookmarks' });
 const openDownloads = () => invoke('ui_action', { what: 'downloads' });
 const openPalette = () => invoke('ui_action', { what: 'palette' });
-const openExtensions = () => invoke('open_internal', { page: 'extensions' });
 
 /* ==================== 网页翻译 ====================
  * 页内沉浸式翻译：注入 IMMERSIVE_JS 到当前页面，双语对照展示，
@@ -1089,12 +1110,11 @@ $('#btn-reload').onclick = () => {
 };
 $('#btn-home').onclick = () => {
   const hp = state.settings?.homepage || 'trawl://newtab';
-  if (hp.startsWith('trawl://')) invoke('open_internal', { page: hp.slice('trawl://'.length) });
-  else invoke('navigate', { input: hp });
+  // 覆盖当前标签返回首页，不新开标签（navigate 识别 trawl:// 内部协议）
+  invoke('navigate', { input: hp });
 };
 $('#btn-star').onclick = toggleStar;
 $('#btn-translate').onclick = openTranslateMenu;
-$('#btn-extensions').onclick = openExtensions;
 $('#btn-history').onclick = openHistory;
 $('#btn-dl').onclick = openDownloads;
 $('#btn-more').onclick = openMoreMenu;
@@ -1119,7 +1139,6 @@ function toolbarBtnMenu(e, key, name) {
     { label: '工具栏设置…', run: () => invoke('open_internal', { page: 'settings' }) },
   ], 186);
 }
-$('#btn-extensions').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showExtBtn', '扩展程序'));
 $('#btn-history').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showHistoryBtn', '历史记录'));
 $('#btn-dl').addEventListener('contextmenu', (e) => toolbarBtnMenu(e, 'showDlBtn', '下载'));
 
@@ -1188,6 +1207,24 @@ window.addEventListener('blur', () => {
 });
 
 listen('state', (ev) => { state = ev.payload; render(); reportLayout(); });
+// 页面真实 favicon：Rust 在加载完成后从 <link rel="icon"> 读到并上报
+listen('favicon', (ev) => {
+  const p = ev.payload || {};
+  if (!p.url) return;
+  const tabId = p.tabId || '';
+  const host = p.host || '';
+  // 同一 tab 上报新图标（如达摩内跳到好办）要更新；同一 tabs 的重复上报忽略
+  if (tabId && FAVICON_BY_TAB.get(tabId) === p.url) return;
+  if (tabId) {
+    FAVICON_BY_TAB.set(tabId, p.url);
+    FAVICON_CACHE.delete(tabId);
+  } else if (host) {
+    if (FAVICON_OVERRIDE.get(host) === p.url) return;
+    FAVICON_OVERRIDE.set(host, p.url);
+    FAVICON_CACHE.delete(host);
+  }
+  render();  // 重建标签栏以应用真实图标
+});
 
 // 浮层（建议面板 / 更多菜单）挂载后会把焦点从地址框上打掉，
 // Rust 侧把窗口焦点还回来之后通知这里，把光标重新放回输入框末尾，
@@ -1279,13 +1316,13 @@ listen('update-available', (ev) => {
   ubVersion = p.latest || '';
   ubUrl = p.url || '';
   $('#ub-title').textContent = `Trawl 新版本 v${ubVersion} 可用`;
-  $('#ub-desc').textContent = '新版已在云端就绪，可前往下载页获取安装包。';
+  $('#ub-desc').textContent = '新版已在云端就绪，可在应用内直接下载安装包。';
   ubBanner.classList.remove('hidden');
   clearTimeout(ubBanner._t);
   ubBanner._t = setTimeout(() => ubBanner.classList.add('hidden'), 30000);
 });
 $('#ub-now').onclick = () => {
-  if (ubUrl) invoke('open_external', { url: ubUrl }).catch(() => {});
+  invoke('start_update_download').catch(() => {});
   ubBanner.classList.add('hidden');
 };
 $('#ub-later').onclick = () => {
@@ -1299,8 +1336,22 @@ listen('refocus', () => {
   const n = address.value.length;
   try { address.setSelectionRange(n, n); } catch (_) {}
 });
-invoke('initial_state').then((s) => { state = s; render(); reportLayout(); })
-  .catch((err) => reportError(`initial_state FAILED: ${String(err)}`));
+invoke('initial_state').then((s) => {
+  state = s; render(); reportLayout();
+  // 启动遮罩淡出：等首屏渲染 + 全屏切换都稳定后再揭开，避免露出尺寸跳变
+  const veil = document.getElementById('fs-veil');
+  if (veil) {
+    setTimeout(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => veil.classList.remove('on')));
+    }, 260);
+  }
+})
+  .catch((err) => {
+    reportError(`initial_state FAILED: ${String(err)}`);
+    // 初始化失败也要揭开遮罩，避免永久盖住
+    const veil = document.getElementById('fs-veil');
+    if (veil) veil.classList.remove('on');
+  });
 
 listen('shortcut', (ev) => {
   const p = ev.payload;
@@ -1321,12 +1372,58 @@ listen('shortcut', (ev) => {
   else if (what === 'zoom_in') invoke('zoom_page', { delta: 0.1 });
   else if (what === 'zoom_out') invoke('zoom_page', { delta: -0.1 });
   else if (what === 'zoom_reset') invoke('zoom_page', { delta: 0 });
-  else if (what === 'extensions') openExtensions();
   else if (what === 'translate') openTranslateMenu();
   else if (what === 'reopen_tab') reopenClosedTab();
+  else if (what === 'fullscreen') toggleFullscreen();
+  else if (what === 'devtools') toggleDevtools();
 });
 
+// F11 真全屏切换：启动是最大化（保留任务栏），F11 进入全屏（隐藏任务栏+chrome 铺满），
+// 再按 F11 回到最大化。用内置 window set_fullscreen，不是缩小窗口。
+let isFullscreen = false;
+let fsSwitching = false;
+function toggleFullscreen() {
+  if (fsSwitching) return;
+  fsSwitching = true;
+  const veil = document.getElementById('fs-veil');
+  const show = () => { if (veil) veil.classList.add('on'); };
+  const hide = () => { if (veil) veil.classList.remove('on'); };
+  show();
+  setTimeout(() => {
+    const next = !isFullscreen;
+    // Tauri 2.12 的 set_fullscreen 命令参数名是 value（不是 fullscreen）
+    invoke('plugin:window|set_fullscreen', { value: next })
+      .catch(() => {})
+      .finally(() => {
+        isFullscreen = next;
+        // 全屏后窗口尺寸变了，重新上报内容区布局（内部有防重复）
+        reportLayout();
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          hide();
+          fsSwitching = false;
+        }));
+      });
+  }, 190);
+}
+
+// F12 开发者工具：对当前活动标签的 webview 开关 DevTools
+function toggleDevtools() {
+  const tab = activeTab();
+  const label = tab ? tab.id : (state.activeTab || undefined);
+  invoke('plugin:webview|internal_toggle_devtools', label ? { label } : {})
+    .catch(() => {});
+}
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F11') {
+    e.preventDefault();
+    toggleFullscreen();
+    return;
+  }
+  if (e.key === 'F12') {
+    e.preventDefault();
+    toggleDevtools();
+    return;
+  }
   // 修饰键按平台判断：macOS 认 ⌘(metaKey)，Windows 认 Ctrl(ctrlKey)；
   // otherMod 排除另一个平台的修饰键，避免 ⌘A / Ctrl+A 这类编辑操作被当成浏览器快捷键。
   const modKey = IS_MAC ? e.metaKey : e.ctrlKey;
@@ -1370,8 +1467,6 @@ document.addEventListener('keydown', (e) => {
       render();
       chromeToast('已取消多选');
     }
-    if (state.glanceOpen) { invoke('close_glance'); return; }
-    if (state.split) { invoke('exit_split'); return; }
   }
   // 热键注册失败（被别的程序占用）时的兜底；正常情况 Rust 侧已注册全局热键，
   // 事件不会冒泡到这里，因此不会重复执行。
@@ -1388,6 +1483,7 @@ document.addEventListener('keydown', (e) => {
       // 原「标签列表」改绑 Ctrl/Cmd+Shift+L
       if (e.key === 'L' || e.key === 'l') { invoke('open_tablist'); e.preventDefault(); return; }
       if (e.key === 'E' || e.key === 'e') { openExtensions(); e.preventDefault(); return; }
+      if (e.key === ',' || e.key === '<') { invoke('toggle_vertical_tabs'); e.preventDefault(); return; }
     } else {
       const k = e.key.toLowerCase();
       if (k === 't') { invoke('new_tab'); e.preventDefault(); }
@@ -1403,7 +1499,6 @@ document.addEventListener('keydown', (e) => {
       if (e.key === '=' || e.key === '+') { invoke('zoom_page', { delta: 0.1 }); e.preventDefault(); }
       if (e.key === '-') { invoke('zoom_page', { delta: -0.1 }); e.preventDefault(); }
       if (e.key === '0') { invoke('zoom_page', { delta: 0 }); e.preventDefault(); }
-      if (e.key === 'Enter' && state.glanceOpen) { invoke('promote_glance'); e.preventDefault(); }
       if (/^[1-9]$/.test(e.key)) {
         const ws = state.workspaces[parseInt(e.key, 10) - 1];
         if (ws) invoke('switch_workspace_cmd', { id: ws.id });

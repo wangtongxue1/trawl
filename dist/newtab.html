@@ -108,11 +108,34 @@ body {
   display: flex; align-items: center; justify-content: center; overflow: hidden;
 }
 #engine-select {
-  position: absolute; inset: 0;
-  width: 100%; height: 100%;
-  opacity: 0; cursor: pointer;
-  border: none;
+  /* 保留在 DOM 供无障碍/兜底，但不触发原生下拉；改由自定义菜单接管 */
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  opacity: 0; pointer-events: none; border: none;
 }
+/* 自定义引擎下拉菜单 */
+#engine-menu {
+  position: absolute; top: 42px; left: 0; z-index: 20;
+  min-width: 158px; padding: 5px;
+  background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--r-md, 10px); box-shadow: var(--shadow-md);
+  display: none;
+}
+#engine-menu.open { display: block; }
+#engine-menu .em-item {
+  display: flex; align-items: center; gap: 9px;
+  padding: 7px 9px; border-radius: 7px; cursor: pointer;
+  font-size: 12px; color: var(--text); white-space: nowrap;
+}
+#engine-menu .em-item:hover { background: var(--hover, color-mix(in srgb, var(--accent) 8%, transparent)); }
+#engine-menu .em-item.active { color: var(--accent); font-weight: 600; }
+#engine-menu .em-ico {
+  width: 20px; height: 20px; min-width: 20px; border-radius: 5px;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 10px; font-weight: 700; overflow: hidden;
+}
+#engine-menu .em-ico img { width: 16px; height: 16px; object-fit: contain; }
+#engine-menu .em-name { flex: 1; }
+#engine-menu .em-check { color: var(--accent); font-size: 13px; }
 #search-input {
   flex: 1; border: none; outline: none; background: transparent;
   -webkit-appearance: none; appearance: none;
@@ -240,6 +263,7 @@ body {
         <div id="engine-wrap">
           <div id="engine-icon" title="切换搜索引擎"></div>
           <select id="engine-select" title="搜索引擎"></select>
+          <div id="engine-menu" role="menu"></div>
         </div>
         <input id="search-input" type="text" spellcheck="false"
                placeholder="搜索或输入网址">
@@ -358,13 +382,60 @@ function renderEngine() {
     icon.textContent = meta.ch;
   }
 }
-document.getElementById('engine-select').onchange = (e) => {
+// 渲染自定义引擎下拉菜单（原生 select 已隐藏，仅作无障碍兜底）
+function renderEngineMenu() {
   const s = cfg();
-  s.defaultEngine = e.target.value;
+  const menu = document.getElementById('engine-menu');
+  menu.innerHTML = '';
+  for (const e of s.engines) {
+    const meta = ENGINE_ICONS[e.name] || { ch: (e.name || '搜').charAt(0), color: '#10b981' };
+    const row = document.createElement('div');
+    row.className = 'em-item' + (e.name === s.defaultEngine ? ' active' : '');
+    row.setAttribute('role', 'menuitem');
+    const ico = document.createElement('span');
+    ico.className = 'em-ico';
+    if (meta.icon) {
+      const img = document.createElement('img');
+      img.src = meta.icon; img.alt = '';
+      img.onerror = () => { img.remove(); ico.style.background = meta.color; ico.textContent = meta.ch; };
+      ico.appendChild(img);
+    } else if (meta.svg) {
+      ico.style.background = '#fff';
+      ico.innerHTML = '<span class="brand-icon" style="width:16px;height:16px;border-radius:3px;display:flex">' + meta.svg + '</span>';
+    } else {
+      ico.style.background = meta.color; ico.textContent = meta.ch;
+    }
+    const name = document.createElement('span');
+    name.className = 'em-name'; name.textContent = e.name;
+    row.append(ico, name);
+    if (e.name === s.defaultEngine) {
+      const ck = document.createElement('span');
+      ck.className = 'em-check'; ck.textContent = '✓';
+      row.appendChild(ck);
+    }
+    row.onclick = () => { switchEngine(e.name); closeEngineMenu(); };
+    menu.appendChild(row);
+  }
+}
+function closeEngineMenu() { document.getElementById('engine-menu').classList.remove('open'); }
+function switchEngine(name) {
+  const s = cfg();
+  s.defaultEngine = name;
   try { localStorage.setItem('trawl-settings', JSON.stringify(s)); } catch {}
   invoke('save_settings', { settings: s }).catch(() => {});
   renderEngine();
+  renderEngineMenu();
+}
+document.getElementById('engine-icon').onclick = (e) => {
+  e.stopPropagation();
+  const menu = document.getElementById('engine-menu');
+  renderEngineMenu();
+  menu.classList.toggle('open');
 };
+document.addEventListener('click', (e) => {
+  if (!document.getElementById('engine-wrap').contains(e.target)) closeEngineMenu();
+});
+document.getElementById('engine-select').onchange = (e) => { switchEngine(e.target.value); };
 
 function renderShortcuts() {
   const grid = document.getElementById('shortcut-grid');
@@ -482,7 +553,8 @@ async function applyNewtabPrefs() {
     const st = await invoke('initial_state');
     if (st && st.settings) s = st.settings;
   } catch {}
-  document.body.dataset.bg = s.newtabBg || 'plain';
+  // 新标签页背景设置已移除：固定默认 plain（保留网格纹理依赖的 data-bg 属性）
+  document.body.dataset.bg = 'plain';
   // 显式设置 display，保证开关从关→开能恢复（之前只写 none，关闭后无法再显示）
   const clock = document.getElementById('clock');
   const shortcuts = document.getElementById('shortcuts');
@@ -496,12 +568,13 @@ try {
   window.__TAURI__.event.listen('state', () => { applyNewtabPrefs(); applyTheme(); });
 } catch {}
 renderEngine();
+renderEngineMenu();
 renderShortcuts();
 tickClock();
 setInterval(tickClock, 1000 * 15);
 input.focus();
 // 卡片右上角「管理」入口
-document.getElementById('more-sites').onclick = () => { location.href = 'settings.html'; };
+document.getElementById('more-sites').onclick = () => { location.href = 'settings.html#startup'; };
 </script>
 </body>
 </html>

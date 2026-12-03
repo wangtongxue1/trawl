@@ -158,7 +158,7 @@ body {
 try {
   const tc = window.__TAURI__ && window.__TAURI__.core;
   tc.invoke('get_settings').then(s => {
-    if (s && (s.theme === 'dark' || (s.theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
+    if (s && (s.theme === 'dark' || (s.theme === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches))) {
       document.documentElement.dataset.theme = 'dark';
     }
     document.documentElement.dataset.accent = (s && s.accent) || 'green';
@@ -341,7 +341,7 @@ $('#close-all').onclick = async () => {
   // 不能先 close_tabs 再 open_internal：close_tabs 每关一个活动标签都会补一个元宝搜索页，
   // 面板再开一个新标签页，结果就是两个标签（用户截图反馈的问题）。
   try { await invoke('close_all_tabs_and_newtab'); }
-  catch (e) { return; }  // 失败时保留面板，让用户看到还没关掉
+  catch (e) { $('#close-all').textContent = '关闭失败，请重试'; return; }  // 失败时保留面板并给出可见反馈
   await reload();
   close();
 };

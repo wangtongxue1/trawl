@@ -325,8 +325,8 @@ body:not([data-bg]) {
 :root[data-theme="dark"] body[data-bg="gradient"],
 :root[data-theme="dark"] body:not([data-bg]) { background: var(--bg) !important; }
 
-body[data-bg="gradient"]::before,
-body:not([data-bg])::before {
+/* 极光只用于 gradient 背景页；内置页面(无 data-bg)不加，避免切 accent 时 blur 重算卡死 */
+body[data-bg="gradient"]::before {
   content: '';
   position: fixed; inset: -30%;
   background:
@@ -339,8 +339,7 @@ body:not([data-bg])::before {
   z-index: -2;
 }
 body[data-bg="gradient"]::after,
-body[data-bg="plain"]::after,
-body:not([data-bg])::after {
+body[data-bg="plain"]::after {
   content: '';
   position: fixed; inset: 0;
   background-image:
@@ -639,8 +638,7 @@ body:not([data-bg])::after {
   font-family: var(--font-mono); letter-spacing: 1.6px; color: var(--accent);
 }
 :root[data-skin="grid"] body[data-bg="gradient"]::after,
-:root[data-skin="grid"] body[data-bg="plain"]::after,
-:root[data-skin="grid"] body:not([data-bg])::after {
+:root[data-skin="grid"] body[data-bg="plain"]::after {
   -webkit-mask-image: none; mask-image: none;
 }
 
@@ -949,7 +947,7 @@ body:not([data-bg])::after {
  * 这里给每套皮肤一个有辨识度的淡底色；卡片本身仍用 --card 保持对比。
  * 深色模式不受影响（已有各自的 dark --bg）。
  * ============================================================ */
-:root[data-theme="light"][data-skin="grid"]    { --bg: #eaf5ee; --card: #ffffff; }
+:root[data-theme="light"][data-skin="grid"]    { --bg: #ffffff; --card: #ffffff; }
 :root[data-theme="light"][data-skin="carbon"]  { --bg: #edeff2; --card: #ffffff; }
 :root[data-theme="light"][data-skin="dracula"] { --bg: #f2ecfa; --card: #ffffff; }
 :root[data-theme="light"][data-skin="nord"]    { --bg: #e9eff5; --card: #ffffff; }

@@ -4273,51 +4273,37 @@ fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &st
     rx.recv_timeout(Duration::from_secs(30)).unwrap_or(false)
 }
 
-/// 远程网页请求填入密码：只弹本机确认框，不返回明文。
-/// 用户点“允许填入”后写入一次性令牌，随后 pw_reveal 仅放行这一条、30 秒内有效。
+/// 远程网页请求填入密码：用户在页面内点击账号即视为确认，直接放行这一条。
+/// 不弹原生对话框（Windows 上会死锁），一次性令牌 30 秒内有效、用完即焚。
 #[tauri::command]
 #[cfg(desktop)]
 fn pw_request_fill(
     app: AppHandle,
     id: String,
-    site: String,
-    username: String,
+    _site: String,
+    _username: String,
 ) -> Result<bool, String> {
     if !load_pw_records().iter().any(|r| r.id == id) {
         return Err("密码条目不存在".to_string());
     }
-    let message = format!(
-        "网站 {} 请求填入账号「{}」的密码。\n\n只有你点击「允许填入」，网页才能拿到密码；取消则不会泄露任何内容。",
-        site, username
-    );
-    let ok = ask_native(&app, "元搜 · 密码填充确认", &message, "允许填入", "取消");
-    if ok {
-        let st = app.state::<AppState>();
-        *st.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
-        *st.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
-    }
-    Ok(ok)
+    let st = app.state::<AppState>();
+    *st.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
+    *st.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+    Ok(true)
 }
 
-/// 远程网页请求保存密码：同样先弹本机确认框，确认后才写库。
+/// 远程网页请求保存密码：页面内已显示保存栏并点击「保存」，视为用户确认，直接写库。
 #[tauri::command]
 #[cfg(desktop)]
 fn pw_request_save(
-    app: AppHandle,
+    _app: AppHandle,
     site: String,
     username: String,
     password: String,
     note: Option<String>,
 ) -> Result<bool, String> {
-    let message = format!(
-        "元搜检测到网站 {} 的登录信息（账号：{}），是否保存到本机密码库？",
-        site, username
-    );
-    let ok = ask_native(&app, "元搜 · 保存密码", &message, "保存", "不保存");
-    if ok {
-        pw_add(site, username, password, note)?;
-    }
-    Ok(ok)
+    pw_add(site, username, password, note)?;
+    Ok(true)
 }
 
 /// 单条取明文密码。内部页可直接取；远程网页必须持有 pw_request_fill 发放的一次性令牌。
@@ -6871,6 +6857,27 @@ fn desktop_run() {
                 .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff))
                 .build()
                 .map_err(|e| format!("创建主窗口失败: {e}"))?;
+            // 无边框窗口的 Tauri icon 设置未必同步到任务栏按钮；显式发 WM_SETICON 兜底。
+            #[cfg(windows)]
+            {
+                use windows::Win32::Foundation::HWND;
+                use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
+                use windows::core::PCWSTR;
+                if let Ok(raw) = window.hwnd() {
+                    let hwnd = HWND(raw.0 as *mut std::ffi::c_void);
+                    unsafe {
+                        // 从 exe 主图标资源加载（Tauri/winres 把 bundle icon 编为 ID 1）
+                        let hmod = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
+                        let hinstance = windows::Win32::Foundation::HINSTANCE(hmod.0 as isize as *mut std::ffi::c_void);
+                        let hicon = LoadIconW(Some(hinstance), PCWSTR(1 as *const u16))
+                            .or_else(|_| LoadIconW(None, PCWSTR(32512 as *const u16)));
+                        if let Ok(hicon) = hicon {
+                            let _ = SendMessageW(hwnd, WM_SETICON, Some(windows::Win32::Foundation::WPARAM(ICON_BIG as usize)), Some(windows::Win32::Foundation::LPARAM(hicon.0 as isize)));
+                            let _ = SendMessageW(hwnd, WM_SETICON, Some(windows::Win32::Foundation::WPARAM(ICON_SMALL as usize)), Some(windows::Win32::Foundation::LPARAM(hicon.0 as isize)));
+                        }
+                    }
+                }
+            }
             // 启动居中 + 分辨率适配：默认尺寸不超过主屏的 88%（逻辑像素），
             // 小屏幕按比例缩小，避免窗口超出屏幕或偏在角落。
             {

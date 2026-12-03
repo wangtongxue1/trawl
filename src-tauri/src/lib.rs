@@ -5942,13 +5942,20 @@ fn open_standalone_window(app: AppHandle, incognito: bool) {
         .default_window_icon()
         .cloned()
         .expect("应用图标缺失（打包配置未包含 icon）");
-    let _ = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.parse().expect("standalone url")))
+    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.parse().expect("standalone url")))
         .title(title)
         .icon(icon)
         .expect("设置窗口图标失败")
         .inner_size(1000.0, 720.0)
         .min_inner_size(480.0, 360.0)
         .build();
+    #[cfg(windows)]
+    if let Ok(w) = &built {
+        if let Ok(raw) = w.hwnd() {
+            apply_taskbar_icon(raw.0 as *mut std::ffi::c_void, false);
+        }
+    }
+    drop(built);
 }
 
 // ==================== 页面缩放 ====================
@@ -6654,6 +6661,54 @@ pub fn run() {
     desktop_run();
 }
 
+/// 任务栏 / Alt-Tab 图标修复（仅 Windows）。
+/// tao 只给窗口设了小图标（WM_SETICON ICON_SMALL），而任务栏按钮读的是大图标
+/// （ICON_BIG），窗口类图标又为空 → 任务栏显示空白。
+/// 这里把窗口已持有的小图标句柄（内容即应用 logo）补设到大图标；
+/// 主窗口额外设窗口类图标作为进程级兜底。拿不到句柄就不动，
+/// 绝不回退到系统通用图标（那会把正确 logo 覆盖成白框）。
+#[cfg(windows)]
+fn apply_taskbar_icon(hwnd_ptr: *mut std::ffi::c_void, set_class_icon: bool) {
+    use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        LoadIconW, SendMessageW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM, ICON_BIG,
+        ICON_SMALL, WM_GETICON, WM_SETICON,
+    };
+    use windows::core::PCWSTR;
+    let hwnd = HWND(hwnd_ptr);
+    unsafe {
+        // 1) 优先取 Tauri 创建窗口时已设好的小图标句柄
+        let mut hicon = SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(0))).0;
+        if hicon == 0 {
+            hicon = SendMessageW(hwnd, WM_GETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0))).0;
+        }
+        // 2) 兜底：从 exe 图标资源按 ID 1..16 加载（winres 嵌入的图标组）
+        if hicon == 0 {
+            if let Ok(hmod) = GetModuleHandleW(None) {
+                let hinst = windows::Win32::Foundation::HINSTANCE(hmod.0 as isize as *mut std::ffi::c_void);
+                for id in 1u16..=16 {
+                    if let Ok(h) = LoadIconW(Some(hinst), PCWSTR(id as *const u16)) {
+                        hicon = h.0 as isize;
+                        break;
+                    }
+                }
+            }
+        }
+        if hicon == 0 {
+            return;
+        }
+        // 3) 大图标（任务栏 / Alt-Tab）与小图标（标题栏）都设为应用图标
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(hicon)));
+        let _ = SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(hicon)));
+        // 4) 主窗口再设窗口类图标（进程级兜底；句柄随主窗口存活到进程退出，无悬垂）
+        if set_class_icon {
+            let _ = SetClassLongPtrW(hwnd, GCLP_HICON, hicon);
+            let _ = SetClassLongPtrW(hwnd, GCLP_HICONSM, hicon);
+        }
+    }
+}
+
 /// 桌面入口（Windows / macOS）：多 webview 架构（chrome UI + 每标签一个 webview）
 #[cfg(desktop)]
 fn desktop_run() {
@@ -6857,25 +6912,11 @@ fn desktop_run() {
                 .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff))
                 .build()
                 .map_err(|e| format!("创建主窗口失败: {e}"))?;
-            // 无边框窗口的 Tauri icon 设置未必同步到任务栏按钮；显式发 WM_SETICON 兜底。
+            // 任务栏/Alt-Tab 图标：tao 只设了小图标，任务栏读大图标（且类图标为空）会显示空白。
             #[cfg(windows)]
             {
-                use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{LoadIconW, SendMessageW, ICON_BIG, ICON_SMALL, WM_SETICON};
-                use windows::core::PCWSTR;
                 if let Ok(raw) = window.hwnd() {
-                    let hwnd = HWND(raw.0 as *mut std::ffi::c_void);
-                    unsafe {
-                        // 从 exe 主图标资源加载（Tauri/winres 把 bundle icon 编为 ID 1）
-                        let hmod = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).unwrap_or_default();
-                        let hinstance = windows::Win32::Foundation::HINSTANCE(hmod.0 as isize as *mut std::ffi::c_void);
-                        let hicon = LoadIconW(Some(hinstance), PCWSTR(1 as *const u16))
-                            .or_else(|_| LoadIconW(None, PCWSTR(32512 as *const u16)));
-                        if let Ok(hicon) = hicon {
-                            let _ = SendMessageW(hwnd, WM_SETICON, Some(windows::Win32::Foundation::WPARAM(ICON_BIG as usize)), Some(windows::Win32::Foundation::LPARAM(hicon.0 as isize)));
-                            let _ = SendMessageW(hwnd, WM_SETICON, Some(windows::Win32::Foundation::WPARAM(ICON_SMALL as usize)), Some(windows::Win32::Foundation::LPARAM(hicon.0 as isize)));
-                        }
-                    }
+                    apply_taskbar_icon(raw.0 as *mut std::ffi::c_void, true);
                 }
             }
             // 启动居中 + 分辨率适配：默认尺寸不超过主屏的 88%（逻辑像素），

@@ -18,6 +18,14 @@ tauri = { version = "2", features = ["unstable", "tray-icon", "devtools"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
+# 桌面公共依赖（Windows / macOS）：必须放在 [dependencies]，不能放进后面的 Windows target 段
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-notification = "2"
+# 更新检测与翻译：拉 GitHub Releases 与翻译 API。TLS 用系统实现，避免 rustls 的 ring C 依赖。
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+base64 = "0.22"
+
 # Windows 专属依赖：不门控会被 macOS 也拉去编译（windows-future 在非 Windows
 # 目标缺 IMarshal/marshaler/submit 符号，直接编译失败）
 [target.'cfg(windows)'.dependencies]
@@ -34,18 +42,6 @@ windows = { version = "0.62", features = [
   "Security_Credentials_UI",
 ] }
 winreg = "0.56"
-
-# 桌面公共依赖（Windows / macOS）
-tauri-plugin-single-instance = "2"
-# 文件选择器：导入书签/密码/备份时弹系统文件对话框
-tauri-plugin-dialog = "2"
-# 系统通知：下载完成/失败时提醒
-tauri-plugin-notification = "2"
-# 更新检测与翻译：拉 GitHub Releases 与翻译 API。
-# TLS 用系统实现（Windows=schannel / macOS=Security.framework），避免 rustls 的
-# ring C 依赖在部分 MSVC 工具链下编译失败。
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
-base64 = "0.22"
 
 # macOS 专属：钥匙串存储密码（security-framework 的 passwords 模块）+
 # Touch ID / 登录密码验证（LocalAuthentication，经 objc2 绑定）

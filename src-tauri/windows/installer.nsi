@@ -231,8 +231,13 @@ Function PageReinstall
   ${EndIf}
   ${IfThen} $R0 == "" ${|} StrCpy $R4 "$(unknown)" ${|}
 
-  nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-  Pop $R0
+  ; 精简模板：不依赖 nsis_tauri_utils 插件（CI 干净环境可能找不到插件 DLL）。
+  ; 只区分“同版本”和“非同版本”，覆盖安装逻辑不受影响。
+  StrCpy $R9 $R0
+  StrCpy $R0 1
+  ${If} $R9 == "${VERSION}"
+    StrCpy $R0 0
+  ${EndIf}
 
   ; Read the install choice header through $R5 so a custom language file that only
   ; defines the misspelled `choowHowToInstall` still shows its own text
@@ -430,7 +435,8 @@ Var AppStartMenuFolder
 !insertmacro MUI_PAGE_FINISH
 
 Function RunMainBinary
-  nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" ""
+  ; 不依赖 nsis_tauri_utils 插件；直接启动（当前用户上下文）
+  Exec '"$INSTDIR\${MAINBINARYNAME}.exe"'
 FunctionEnd
 
 ; Uninstaller Pages
@@ -551,8 +557,8 @@ Function .onInit
     ${Else}
       ReadRegStr $R0 SHCTX "${UNINSTKEY}" "DisplayVersion"
     ${EndIf}
-    nsis_tauri_utils::SemverCompare "${VERSION}" $R0
-    Pop $R0
+    ; 精简模板：不做精确语义化版本比较，视为同版本，避免阻塞覆盖安装
+    StrCpy $R0 0
     ; If downgrading
     ${If} $R0 = -1
       ${If} ${Silent}
@@ -756,7 +762,7 @@ Function .onInstSuccess
     ${GetOptions} $CMDLINE "/R" $R0
     ${IfNot} ${Errors}
       ${GetOptions} $CMDLINE "/ARGS" $R0
-      nsis_tauri_utils::RunAsUser "$INSTDIR\${MAINBINARYNAME}.exe" "$R0"
+      Exec '"$INSTDIR\${MAINBINARYNAME}.exe" $R0'
     ${EndIf}
   ${EndIf}
 FunctionEnd

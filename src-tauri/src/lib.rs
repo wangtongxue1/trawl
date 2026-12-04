@@ -511,10 +511,8 @@ struct AppState {
     pause_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
     /// 最近关闭的普通标签 (url, title)，最多 20 条，供「重新打开已关闭标签」弹栈使用
     closed_tabs: Mutex<Vec<(String, String)>>,
-    /// 最近一次本机身份验证通过的时间戳（秒）。仅用于远程网页取明文的一次性确认窗口。
+    /// 最近一次本机身份验证通过的时间戳（秒）。保留给可选的本机验证命令使用。
     pw_verified_at: Mutex<u64>,
-    /// 远程网页本次获准读取的密码条目 id。每次确认只放行一条，用完即清除。
-    pw_pending_id: Mutex<Option<String>>,
 }
 
 impl Default for AppState {
@@ -547,7 +545,6 @@ impl Default for AppState {
             pause_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
             pw_verified_at: Mutex::new(0),
-            pw_pending_id: Mutex::new(None),
         }
     }
 }
@@ -722,7 +719,7 @@ fn payload_of(state: &AppState) -> StatePayload {
         .lock()
         .unwrap()
         .iter()
-        .filter(|d| d.state == "started")
+        .filter(|d| d.state == "started" || d.state == "paused")
         .count();
     StatePayload {
         tabs,
@@ -887,13 +884,32 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
                 d.ts = now_ts();
             }
         };
+        // 中断收口：保留半成品文件与已下载字节，标为可重试；用于暂停/慢网络/连接被断开
+        let interrupt = |app: &AppHandle, reason: &str, path: &std::path::Path, received: u64, total: u64| {
+            {
+                let st = app.state::<AppState>();
+                if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
+                    d.state = "failed".into();
+                    d.error = format!("{}，可重试继续", reason);
+                    d.received = received;
+                    d.total = total;
+                    d.path = path.display().to_string();
+                    d.ts = now_ts();
+                }
+                st.cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+                st.pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+            }
+            debug_log(&format!("下载中断 url={} id={} 原因={} 已保留字节={}", safe_url(&url), id, reason, received));
+            *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            push_state(app);
+        };
         // 失败收口：清理临时文件、写入错误分类、回收取消令牌、落 debug 日志
         let fail = |app: &AppHandle, reason: &str, path: &std::path::Path| {
             let _ = std::fs::remove_file(path);
             {
                 let st = app.state::<AppState>();
                 if let Some(d) = st.downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
-                    d.state = "failed".into();
+                    d.state = if reason == "已取消" { "cancelled" } else { "failed" }.into();
                     d.error = reason.to_string();
                     d.received = 0;
                     d.total = 0;
@@ -916,8 +932,9 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         let client = match reqwest::blocking::Client::builder()
             .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0")
             .connect_timeout(std::time::Duration::from_secs(15))
-            // 总超时 30 分钟：正常大文件足够，避免服务器挂起时线程永久卡死、取消令牌永远轮不到检查
-            .timeout(std::time::Duration::from_secs(1800))
+            // 总超时放宽到 6 小时：避免暂停/慢速下载在 30 分钟被误杀；
+            // 读取循环另有取消令牌与空闲检测，不会永久卡死
+            .timeout(std::time::Duration::from_secs(6 * 3600))
             .redirect(reqwest::redirect::Policy::limited(10))
             .build()
         {
@@ -1044,9 +1061,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
                     }
                 }
                 Err(e) => {
-                    let reason = if e.kind() == std::io::ErrorKind::TimedOut { "超时" } else { "未知错误" };
-                    debug_log(&format!("下载失败 url={} id={} 阶段=read code={} 原因={}", safe_url(&url), id, e.raw_os_error().unwrap_or(-1), reason));
-                    return fail(&app, reason, &dest);
+                    let reason = if e.kind() == std::io::ErrorKind::TimedOut { "读取超时" } else { "连接中断" };
+                    return interrupt(&app, reason, &dest, received, total);
                 }
             }
         }
@@ -1057,8 +1073,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
             app.state::<AppState>().cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             app.state::<AppState>().pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         } else {
-            debug_log(&format!("下载失败 url={} id={} 阶段=length total={} received={} 原因=内容不完整", safe_url(&url), id, total, received));
-            return fail(&app, "内容不完整", &dest);
+            return interrupt(&app, "连接中断", &dest, received, total);
         }
         let name = dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
         notify_download(&app, "下载完成", &name);
@@ -2170,7 +2185,7 @@ const PAGE_BRIDGE: &str = r#"
     closeSaveBar();
     var bar = document.createElement('div');
     bar.id = '__trawl_save_bar';
-    bar.style.cssText = 'position:fixed;z-index:2147483647;right:18px;bottom:22px;min-width:270px;max-width:360px;background:#fff;color:#1f2329;border:1px solid #dfe4ea;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.22);padding:13px 15px;font:13px/1.55 -apple-system,"Segoe UI",sans-serif';
+    bar.style.cssText = 'position:fixed;z-index:2147483647;top:14px;right:14px;min-width:270px;max-width:360px;background:#fff;color:#1f2329;border:1px solid #dfe4ea;border-radius:12px;box-shadow:0 12px 36px rgba(0,0,0,.22);padding:13px 15px;font:13px/1.55 -apple-system,"Segoe UI",sans-serif';
     var title = document.createElement('div');
     title.textContent = '保存此网站的密码？';
     title.style.cssText = 'font-weight:600;font-size:13px;margin-bottom:3px';
@@ -4387,17 +4402,10 @@ fn pw_request_save(
 /// 单条取明文密码。仅供内部页（trawl://）使用；远程页无此命令权限。
 #[tauri::command]
 fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, String> {
+    // 远程页没有 pw_reveal 权限；这里只允许多 webview 架构里的内部页。
+    // 按 Edge 默认体验，内部页查看明文不再做二次验证，也不使用一次性令牌。
     if !is_internal_caller(&app, &webview) {
-        let state = app.state::<AppState>();
-        let pending = state.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let verified = *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner());
-        if pending.as_deref() != Some(id.as_str())
-            || now_ts().saturating_sub(verified) > 30
-        {
-            return Err("需要本机确认后才能填入密码".to_string());
-        }
-        *state.pw_pending_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = 0;
+        return Err("仅本机界面可查看密码".to_string());
     }
     let record = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
@@ -6581,11 +6589,16 @@ fn reveal_download(path: String) {
     }
     #[cfg(windows)]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{}", path))
-            .creation_flags(0x08000000) // CREATE_NO_WINDOW
-            .spawn();
+        use windows::core::{HSTRING, PCWSTR};
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
+        // explorer /select, 后面必须带引号包住路径，否则含空格的路径会定位失败
+        let params = HSTRING::from(format!("/select,\"{}\"", path));
+        let op = HSTRING::from("open");
+        let explorer = HSTRING::from("explorer.exe");
+        unsafe {
+            ShellExecuteW(None, &op, &explorer, PCWSTR::from_raw(params.as_ptr()), None, SHOW_WINDOW_CMD(1));
+        }
     }
     // macOS：Finder 选中文件
     #[cfg(target_os = "macos")]
@@ -6594,6 +6607,30 @@ fn reveal_download(path: String) {
             .args(["-R", &path])
             .spawn();
     }
+}
+
+/// 用系统默认程序打开已下载文件（对应下载面板的「打开」按钮）
+#[tauri::command]
+#[cfg(desktop)]
+fn open_download_file(path: String) -> bool {
+    if path.is_empty() || !std::path::Path::new(&path).exists() {
+        return false;
+    }
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SHOW_WINDOW_CMD;
+        let file = HSTRING::from(&path);
+        let op = HSTRING::from("open");
+        return unsafe { ShellExecuteW(None, &op, &file, None, None, SHOW_WINDOW_CMD(1)) }.0 as i32 > 32;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        return std::process::Command::new("open").arg(&path).spawn().is_ok();
+    }
+    #[allow(unreachable_code)]
+    false
 }
 
 /// 在系统文件管理器里打开指定目录
@@ -6958,6 +6995,7 @@ fn desktop_run() {
             exit_app,
             capture_screen,
             reveal_download,
+            open_download_file,
             open_download_dir,
             open_data_dir,
             open_ctxmenu,

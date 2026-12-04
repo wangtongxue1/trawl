@@ -101,6 +101,7 @@
     "allow-reset-settings",
     "allow-resize-overlay",
     "allow-reveal-download",
+    "allow-open-download-file",
     "allow-save-extensions",
     "allow-save-settings",
     "allow-set-autostart",

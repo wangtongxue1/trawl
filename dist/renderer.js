@@ -908,6 +908,102 @@ const openFindbar = () => invoke('ui_action', { what: 'find' });
 const openHistory = () => invoke('ui_action', { what: 'history' });
 const openBookmarks = () => invoke('ui_action', { what: 'bookmarks' });
 const openDownloads = () => invoke('ui_action', { what: 'downloads' });
+
+/* ---- Chrome 式下载气泡 ---- */
+let dlBubbleTimer = null;
+let dlBubbleGen = 0;
+function fmtDLBytes(n) {
+  n = Number(n || 0);
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  if (n < 1024 * 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+  return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+}
+function closeDlBubble() {
+  dlBubbleGen++;
+  const b = $('#dl-bubble');
+  if (b) b.classList.add('hidden');
+  clearTimeout(dlBubbleTimer);
+}
+async function openDlBubble() {
+  const b = $('#dl-bubble');
+  const list = $('#dlb-list');
+  if (!b || !list) return;
+  const gen = ++dlBubbleGen;
+  b.classList.remove('hidden');
+  let rows = [];
+  try { rows = await invoke('get_downloads') || []; } catch {}
+  if (gen !== dlBubbleGen || b.classList.contains('hidden')) return;
+  if (!rows.length) {
+    list.innerHTML = '<div class="dlb-empty">还没有下载记录</div>';
+    return;
+  }
+  list.innerHTML = '';
+  rows.slice(-8).reverse().forEach(d => {
+    const item = document.createElement('div');
+    item.className = 'dlb-item';
+    const name = (d.path || d.url || '').split(/[\\/]/).pop() || '下载文件';
+    const ext = (name.split('.').pop() || '文件').slice(0, 4).toUpperCase();
+    const ico = document.createElement('div');
+    ico.className = 'dlb-ico'; ico.textContent = ext === '文件' ? '↓' : ext;
+    const main = document.createElement('div');
+    const nm = document.createElement('div');
+    nm.className = 'dlb-name'; nm.textContent = name; nm.title = d.path || d.url || name;
+    const meta = document.createElement('div');
+    meta.className = 'dlb-meta';
+    let source = '';
+    try { source = new URL(d.url || '').hostname.replace(/^www\./, ''); } catch {}
+    const status = d.state === 'done' ? '已完成 · ' + fmtDLBytes(d.received)
+      : d.state === 'paused' ? '已暂停 · ' + fmtDLBytes(d.received) + '/' + fmtDLBytes(d.total)
+      : d.state === 'cancelled' ? '已取消'
+      : d.state === 'failed' ? '失败 · ' + (d.error || '未知错误')
+      : (d.total > 0 ? Math.round(d.received * 100 / d.total) + '% · ' : '') + fmtDLBytes(d.received) + '/' + fmtDLBytes(d.total);
+    meta.textContent = (source ? source + ' · ' : '') + status;
+    main.appendChild(nm); main.appendChild(meta);
+    if (d.state === 'started' || d.state === 'paused') {
+      const bar = document.createElement('div'); bar.className = 'dlb-bar';
+      const fill = document.createElement('i');
+      fill.style.width = d.total > 0 ? Math.min(100, Math.round(d.received * 100 / d.total)) + '%' : '35%';
+      if (d.state === 'paused') fill.style.background = 'var(--text-3, #98a2b3)';
+      bar.appendChild(fill); main.appendChild(bar);
+    }
+    const acts = document.createElement('div'); acts.className = 'dlb-actions';
+    const addBtn = (text, fn) => { const x = document.createElement('button'); x.textContent = text; x.onclick = (e) => { e.stopPropagation(); fn(); }; acts.appendChild(x); };
+    if (d.state === 'done') {
+      addBtn('打开', async () => { try { await invoke('open_download_file', { path: d.path }); } catch { chromeToast('打开失败'); } });
+      addBtn('文件夹', async () => { try { await invoke('reveal_download', { path: d.path }); } catch { chromeToast('定位失败'); } });
+      addBtn('移除', async () => { try { await invoke('delete_download', { id: d.id }); openDlBubble(); } catch {} });
+    } else if (d.state === 'started') {
+      if (String(d.id || '').startsWith('upd')) addBtn('取消', async () => { try { await invoke('download_cancel', { id: d.id }); openDlBubble(); } catch {} });
+      else {
+        addBtn('暂停', async () => { try { await invoke('download_pause', { id: d.id }); openDlBubble(); } catch {} });
+        addBtn('取消', async () => { try { await invoke('download_cancel', { id: d.id }); openDlBubble(); } catch {} });
+      }
+    } else if (d.state === 'paused') {
+      addBtn('继续', async () => { try { await invoke('download_resume', { id: d.id }); openDlBubble(); } catch {} });
+      addBtn('取消', async () => { try { await invoke('download_cancel', { id: d.id }); openDlBubble(); } catch {} });
+    } else if (d.state === 'failed') {
+      addBtn('重试', async () => { try { await invoke('download_retry', { url: d.url }); openDlBubble(); } catch {} });
+      addBtn('移除', async () => { try { await invoke('delete_download', { id: d.id }); openDlBubble(); } catch {} });
+    } else if (d.state === 'cancelled') {
+      addBtn('重试', async () => { try { await invoke('download_retry', { url: d.url }); openDlBubble(); } catch {} });
+      addBtn('移除', async () => { try { await invoke('delete_download', { id: d.id }); openDlBubble(); } catch {} });
+    }
+    if (acts.childNodes.length) main.appendChild(acts);
+    item.appendChild(ico); item.appendChild(main);
+    list.appendChild(item);
+  });
+  clearTimeout(dlBubbleTimer);
+  const hasRunning = rows.some(d => d.state === 'started' || d.state === 'paused');
+  if (hasRunning) {
+    dlBubbleTimer = setTimeout(() => {
+      if (!$('#dl-bubble').classList.contains('hidden')) openDlBubble();
+    }, 1000);
+  } else {
+    dlBubbleTimer = setTimeout(closeDlBubble, 8000);
+  }
+}
+
 const openPalette = () => invoke('ui_action', { what: 'palette' });
 
 /* ==================== 网页翻译 ====================
@@ -1116,7 +1212,20 @@ $('#btn-home').onclick = () => {
 $('#btn-star').onclick = toggleStar;
 $('#btn-translate').onclick = openTranslateMenu;
 $('#btn-history').onclick = openHistory;
-$('#btn-dl').onclick = openDownloads;
+$('#btn-dl').onclick = (e) => {
+  e.stopPropagation();
+  const b = $('#dl-bubble');
+  if (b && !b.classList.contains('hidden')) closeDlBubble();
+  else openDlBubble();
+};
+$('#dlb-close').onclick = closeDlBubble;
+$('#dlb-all').onclick = () => { closeDlBubble(); openDownloads(); };
+document.addEventListener('click', (e) => {
+  const b = $('#dl-bubble');
+  if (!b || b.classList.contains('hidden')) return;
+  if (e.target.closest('#dl-bubble') || e.target.closest('#btn-dl')) return;
+  closeDlBubble();
+});
 $('#btn-more').onclick = openMoreMenu;
 $('#win-min').onclick = () => invoke('win_minimize');
 $('#win-max').onclick = () => invoke('win_toggle_maximize');
@@ -1260,8 +1369,8 @@ function chromeToast(msg) {
 }
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
 // 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
-// 后端下载开始时自动弹出下载面板（下载提示入口）
-listen('open-downloads', () => openDownloads());
+// 后端下载开始时自动弹出下载气泡（Chrome 行为）
+listen('open-downloads', () => openDlBubble());
 listen('download-toast', (ev) => {
   const p = ev.payload || {};
   const name = p.name || '文件';
@@ -1274,7 +1383,7 @@ listen('download-toast', (ev) => {
   const el = $('#chrome-toast');
   if (el) {
     el.classList.add('dl-toast');
-    el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDownloads(); };
+    el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDlBubble(); };
   }
 });
 

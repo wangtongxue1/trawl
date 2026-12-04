@@ -5,7 +5,7 @@ name: Release Trawl
 #   2. 推送 main 分支即自动构建（本地网络推不了标签时的兜底）
 #   3. 手动触发：Actions 页面 → Release Trawl → Run workflow
 # 产物：
-#   Windows: .msi / .exe(NSIS) 安装包 + 便携版 zip
+#   Windows: .exe(NSIS) 安装包（覆盖安装，无需选组件）+ 便携版 zip
 #   macOS:   Apple Silicon (aarch64.dmg) + Intel (x64.dmg)
 #
 # 说明：不用 tauri-action，改为显式 npx tauri build + gh release upload：
@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         settings:
-          # Windows：MSI + NSIS 安装包（tauri.conf.json bundle.targets = all）
+          # Windows：NSIS 安装包（targets = nsis）+ 便携版 zip
           - platform: 'windows-latest'
             args: ''
 
@@ -159,10 +159,10 @@ jobs:
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --draft \
               --title "Trawl 元搜浏览器 v$VERSION" \
-              --notes "Trawl 元搜浏览器新版本。Windows 用 .msi/.exe 或便携版 zip；macOS Apple Silicon 用 aarch64.dmg，Intel 用 x64.dmg。" 2>/dev/null || true
+              --notes "Trawl 元搜浏览器新版本。Windows 用 .exe 安装包（覆盖安装）或便携版 zip；macOS Apple Silicon 用 aarch64.dmg，Intel 用 x64.dmg。" 2>/dev/null || true
           gh release view "v$VERSION" >/dev/null
 
-      # 上传平台产物（.msi/.exe/.dmg/便携 zip）
+      # 上传平台产物（.exe/.dmg/便携 zip）
       - name: Upload desktop artifacts
         shell: bash
         run: |
@@ -178,7 +178,7 @@ jobs:
           fi
           B="${{ steps.bundle.outputs.dir }}"
           if [ "${{ matrix.settings.platform }}" = "windows-latest" ]; then
-            FILES=( "$B/msi/"*.msi "$B/nsis/"*.exe Trawl-*-windows-x64-portable.zip )
+            FILES=( "$B/nsis/"*.exe Trawl-*-windows-x64-portable.zip )
           else
             FILES=( "$B/dmg/"*.dmg )
           fi
@@ -244,7 +244,7 @@ jobs:
           gh release view "v$VERSION" >/dev/null 2>&1 || \
             gh release create "v$VERSION" --draft \
               --title "Trawl 元搜浏览器 v$VERSION" \
-              --notes "Trawl 元搜浏览器新版本。Windows 用 .msi/.exe 或便携版 zip；macOS Apple Silicon 用 aarch64.dmg，Intel 用 x64.dmg。" 2>/dev/null || true
+              --notes "Trawl 元搜浏览器新版本。Windows 用 .exe 安装包（覆盖安装）或便携版 zip；macOS Apple Silicon 用 aarch64.dmg，Intel 用 x64.dmg。" 2>/dev/null || true
           for TARGET in aarch64-apple-darwin x86_64-apple-darwin; do
             echo "===== building $TARGET ====="
             npm run tauri build -- --target "$TARGET" 2>&1 | tee "build-$TARGET.log"

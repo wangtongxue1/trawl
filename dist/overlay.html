@@ -71,6 +71,8 @@ button, input { font-family: inherit; }
   font-size: 13px; cursor: pointer;
 }
 .row:hover { background: var(--bg); }
+.history-group { padding: 14px 10px 5px; font-size: 12px; font-weight: 600; color: var(--text-2, #667085); }
+.bm-search-wrap { padding: 0 2px 8px; }
 .row .title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1; }
 .row .url {
   margin-left: auto; color: var(--text-dim); font-size: 11px;
@@ -448,6 +450,18 @@ function row(title, sub, onClick, extra) {
   return el;
 }
 
+let historySearchText = '';
+function historyGroupLabel(ts) {
+  const d = new Date((Number(ts || 0)) * 1000);
+  if (isNaN(d.getTime())) return '更早';
+  const today = new Date(); today.setHours(0,0,0,0);
+  const yest = new Date(today); yest.setDate(yest.getDate() - 1);
+  const week = new Date(today); week.setDate(week.getDate() - 7);
+  if (d >= today) return '今天';
+  if (d >= yest) return '昨天';
+  if (d >= week) return '过去 7 天';
+  return '更早';
+}
 async function openHistory() {
   showPanel('历史记录');
   $('#panel-extra').classList.remove('hidden');
@@ -463,10 +477,50 @@ async function openHistory() {
   body.innerHTML = '';
   let items = [];
   try { items = await invoke('get_history'); } catch {}
-  $('#panel-count').textContent = items.length ? items.length + ' 条' : '';
-  if (!items.length) { body.innerHTML = '<div class="empty">还没有历史记录</div>'; return; }
-  for (const h of items) {
-    body.appendChild(row(h.title || '(无标题)', h.url, async () => {
+
+  // Chrome 式历史搜索框
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'bm-search-wrap';
+  const search = document.createElement('input');
+  search.className = 'bm-search';
+  search.type = 'text';
+  search.placeholder = '搜索历史记录';
+  search.value = historySearchText;
+  search.oninput = () => { historySearchText = search.value.trim(); renderHistoryRows(items); };
+  searchWrap.appendChild(search);
+  body.appendChild(searchWrap);
+
+  const listBox = document.createElement('div');
+  listBox.id = 'history-list';
+  body.appendChild(listBox);
+  renderHistoryRows(items);
+}
+
+function renderHistoryRows(items) {
+  const box = $('#history-list');
+  if (!box) return;
+  box.innerHTML = '';
+  let rows = items || [];
+  $('#panel-count').textContent = rows.length ? rows.length + ' 条' : '';
+  if (historySearchText) {
+    const q = historySearchText.toLowerCase();
+    rows = rows.filter(h => (h.title || '').toLowerCase().includes(q) || (h.url || '').toLowerCase().includes(q));
+  }
+  if (!rows.length) {
+    box.innerHTML = '<div class="empty">' + (historySearchText ? '没有匹配的历史记录' : '还没有历史记录') + '</div>';
+    return;
+  }
+  let lastGroup = '';
+  for (const h of rows) {
+    const g = historyGroupLabel(h.ts);
+    if (g !== lastGroup) {
+      const head = document.createElement('div');
+      head.className = 'history-group';
+      head.textContent = g;
+      box.appendChild(head);
+      lastGroup = g;
+    }
+    box.appendChild(row(h.title || '(无标题)', h.url, async () => {
       try { await invoke('navigate', { input: h.url }); }
       catch (err) { toast('打开失败，请重试'); return; }
       closeOverlay();
@@ -865,6 +919,30 @@ function fmtBytes(n) {
   return n + ' B';
 }
 
+let downloadSearchText = '';
+function filterDownloadRows() {
+  const body = $('#panel-body');
+  if (!body) return;
+  const q = downloadSearchText.toLowerCase();
+  let visible = 0;
+  body.querySelectorAll('.row[data-dl-hay]').forEach(r => {
+    const hit = !q || (r.dataset.dlHay || '').includes(q);
+    r.style.display = hit ? '' : 'none';
+    if (hit) visible++;
+  });
+  let empty = body.querySelector('.dl-search-empty');
+  if (!visible) {
+    if (!empty) {
+      empty = document.createElement('div');
+      empty.className = 'empty dl-search-empty';
+      empty.textContent = '没有匹配的下载记录';
+      body.appendChild(empty);
+    }
+    empty.style.display = '';
+  } else if (empty) {
+    empty.style.display = 'none';
+  }
+}
 async function openDownloads() {
   showPanel('下载');
   if (dlTimer) { clearInterval(dlTimer); dlTimer = null; }
@@ -876,18 +954,45 @@ async function openDownloads() {
     openDownloads();
   };
   const body = $('#panel-body');
+  const restoreFocus = document.activeElement && document.activeElement.id === 'dl-search';
+  const caret = restoreFocus ? document.activeElement.selectionStart : 0;
   body.innerHTML = '';
+  // Chrome 式下载搜索框
+  const searchWrap = document.createElement('div');
+  searchWrap.className = 'bm-search-wrap';
+  const search = document.createElement('input');
+  search.className = 'bm-search';
+  search.id = 'dl-search';
+  search.type = 'text';
+  search.placeholder = '搜索下载记录';
+  search.value = downloadSearchText;
+  search.oninput = () => {
+    downloadSearchText = search.value.trim();
+    // 只过滤现有行，不重建输入框：避免中文输入法组合被打断
+    filterDownloadRows();
+  };
+  searchWrap.appendChild(search);
+  body.appendChild(searchWrap);
   let list = [];
   try { list = await invoke('get_downloads'); } catch {}
   const running = list.filter(d => d.state === 'started').length;
   $('#panel-count').textContent = list.length
     ? list.length + ' 项' + (running ? ' · ' + running + ' 进行中' : '')
     : '';
-  if (!list.length) { body.innerHTML = '<div class="empty">还没有下载记录</div>'; return; }
+  if (!list.length) { body.insertAdjacentHTML('beforeend', '<div class="empty">还没有下载记录</div>'); return; }
+  let shown = 0;
   for (const d of list) {
+    // 按文件名 / URL / 路径过滤
+    if (downloadSearchText) {
+      const q = downloadSearchText.toLowerCase();
+      const hay = ((d.path || '') + ' ' + (d.url || '') + ' ' + (d.error || '')).toLowerCase();
+      if (!hay.includes(q)) continue;
+    }
+    shown++;
     const name = (d.path || d.url || '').split(/[\\/]/).pop() || d.url;
     const el = document.createElement('div');
     el.className = 'row';
+    el.dataset.dlHay = ((d.path || '') + ' ' + (d.url || '') + ' ' + (d.error || '')).toLowerCase();
     el.setAttribute('role', 'button');
     el.tabIndex = 0;
     const main = document.createElement('div');
@@ -931,10 +1036,12 @@ async function openDownloads() {
     } else if (d.state === 'done') {
       meta.className = 'meta ok';
       meta.textContent = d.received > 0 ? '已完成 · ' + fmtBytes(d.received) : '已完成';
+      fill.style.width = '100%';
+      fill.style.background = '';
     } else {
       meta.className = 'meta fail';
       // 显示后端给出的失败原因（兼容旧记录：没有 error 字段时显示未知错误）
-      meta.textContent = '失败 · ' + (d.error || '未知错误');
+      meta.textContent = d.state === 'cancelled' ? '已取消' : '失败 · ' + (d.error || '未知错误');
       fill.style.width = '100%';
       fill.style.background = 'var(--danger, #dc2626)';
     }
@@ -944,16 +1051,27 @@ async function openDownloads() {
     main.appendChild(bar);
     el.appendChild(main);
     if (d.state === 'done') {
-      // 已完成：保留原有「打开」按钮
-      const extra = document.createElement('button');
-      extra.className = 'reveal';
-      extra.textContent = '打开';
-      extra.onclick = (e) => {
+      // 已完成：打开（默认程序）+ 在文件夹中显示（定位）
+      const openBtn = document.createElement('button');
+      openBtn.className = 'reveal';
+      openBtn.textContent = '打开';
+      openBtn.onclick = async (e) => {
         e.stopPropagation();
-        invoke('reveal_download', { path: d.path })
-          .catch(() => toast('打开文件失败，请检查路径'));
+        try {
+          const ok = await invoke('open_download_file', { path: d.path });
+          if (!ok) toast('打开文件失败，文件可能已被移动或删除');
+        } catch { toast('打开文件失败，请检查路径'); }
       };
-      el.appendChild(extra);
+      el.appendChild(openBtn);
+      const revealBtn = document.createElement('button');
+      revealBtn.className = 'dl-act';
+      revealBtn.textContent = '在文件夹中显示';
+      revealBtn.onclick = async (e) => {
+        e.stopPropagation();
+        try { await invoke('reveal_download', { path: d.path }); }
+        catch { toast('定位文件失败，请检查路径'); }
+      };
+      el.appendChild(revealBtn);
       const copy = document.createElement('button');
       copy.className = 'dl-act';
       copy.textContent = '复制链接';
@@ -991,7 +1109,10 @@ async function openDownloads() {
     } else if (d.state === 'started' || d.state === 'paused') {
       // 进行中 / 已暂停：暂停、恢复、取消
       if (d.id) {
-        if (d.state === 'paused') {
+        const isUpdate = String(d.id).startsWith('upd');
+        if (isUpdate) {
+          // 更新包下载不支持暂停（后端未注册 pause 令牌），只保留取消
+        } else if (d.state === 'paused') {
           const resume = document.createElement('button');
           resume.className = 'dl-act';
           resume.textContent = '继续';
@@ -1059,14 +1180,20 @@ async function openDownloads() {
       el.appendChild(del2);
     }
     el.onclick = () => {
-      // 失败条目没有本地文件，reveal 必然失败——给反馈而不是静默吞掉
-      invoke('reveal_download', { path: d.path })
-        .catch(() => toast(d.state === 'failed' ? '下载失败，无法打开文件' : '打开文件失败，请检查路径'));
+      // 整行点击只对已完成项打开文件；其它状态不动作（按钮各自处理）
+      if (d.state !== 'done') return;
+      invoke('open_download_file', { path: d.path })
+        .catch(() => toast('打开文件失败，请检查路径'));
     };
     el.addEventListener('keydown', (ev) => {
       if ((ev.key === 'Enter' || ev.key === ' ') && ev.target === el) { ev.preventDefault(); el.click(); }
     });
     body.appendChild(el);
+  }
+  if (!shown) body.insertAdjacentHTML('beforeend', '<div class="empty">没有匹配的下载记录</div>');
+  if (restoreFocus) {
+    const s = $('#dl-search');
+    if (s) { s.focus(); try { s.setSelectionRange(caret, caret); } catch {} }
   }
   // 有进行中的下载时每秒自动刷新（面板切走后停止）
   if (running) {

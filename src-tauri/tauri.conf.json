@@ -15,7 +15,7 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "dmg"],
     "icon": [
       "icons/trawl.ico",
       "icons/icon.icns",
@@ -23,13 +23,12 @@
       "icons/trawl-icon-32.png"
     ],
     "windows": {
-      "wix": {
-        "language": "zh-CN"
-      },
       "nsis": {
         "installerIcon": "icons/trawl.ico",
-        "languages": ["SimpChinese", "English"],
-        "displayLanguageSelector": false
+        "installMode": "currentUser",
+        "languages": ["SimpChinese"],
+        "displayLanguageSelector": false,
+        "template": "windows/installer.nsi"
       }
     }
   }

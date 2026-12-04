@@ -585,6 +585,12 @@
           "markdownDescription": "Enables the open_download_dir command without any pre-configured scope."
         },
         {
+          "description": "Enables the open_download_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-download-file",
+          "markdownDescription": "Enables the open_download_file command without any pre-configured scope."
+        },
+        {
           "description": "Enables the open_external command without any pre-configured scope.",
           "type": "string",
           "const": "allow-open-external",
@@ -1357,6 +1363,12 @@
           "type": "string",
           "const": "deny-open-download-dir",
           "markdownDescription": "Denies the open_download_dir command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_download_file command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-download-file",
+          "markdownDescription": "Denies the open_download_file command without any pre-configured scope."
         },
         {
           "description": "Denies the open_external command without any pre-configured scope.",

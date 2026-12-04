@@ -231,6 +231,14 @@ body {
 
 #foot { position: fixed; bottom: 14px; font-size: 11px; color: var(--text-dim); }
 #foot b { color: var(--accent); }
+#customize-nt {
+  position: fixed; right: 20px; bottom: 16px; z-index: 10;
+  border: 1px solid var(--border, #e5e7eb); border-radius: 999px;
+  background: var(--panel, #fff); color: var(--text-2, #667085);
+  padding: 8px 14px; font-size: 12px; cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0,0,0,.08);
+}
+#customize-nt:hover { background: var(--chrome-hover, #f3f5f9); }
 
 @media (max-width: 680px) {
   .shortcut { width: 60px; }
@@ -280,6 +288,7 @@ body {
   </div>
 
   <div id="foot"><b>Trawl</b> 元搜浏览器 · Less browser. More search.</div>
+  <button id="customize-nt" title="自定义新标签页">✎ 自定义</button>
 
 <script>
 const { invoke } = window.__TAURI__.core;
@@ -318,7 +327,7 @@ function cfg() {
       }
     }
     if (!s.engines.some(e => e.name === '元宝搜索')) {
-      s.engines.push({ name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' });
+      s.engines.unshift({ name: '元宝搜索', template: 'https://so.qq.com/isearch?query={query}' });
       migrated = true;
     }
     // 一次性迁移：老配置首次加载时默认引擎设为元宝（之后尊重用户在设置页的选择）
@@ -481,6 +490,21 @@ function renderShortcuts() {
     el.onclick = () => { location.href = s.url; };
     grid.appendChild(el);
   }
+  // Chrome 式「添加快捷方式」磁贴：点击去设置页管理常用站点
+  if (!IS_INCOGNITO) {
+    const add = document.createElement('div');
+    add.className = 'shortcut';
+    const ic = document.createElement('div');
+    ic.className = 'ic';
+    ic.style.background = 'var(--field, #f2f4f7)';
+    ic.style.color = 'var(--text-2, #667085)';
+    ic.style.fontSize = '22px';
+    ic.textContent = '+';
+    add.appendChild(ic);
+    add.appendChild(document.createTextNode('管理常用站点'));
+    add.onclick = () => { location.href = 'settings.html#startup'; };
+    grid.appendChild(add);
+  }
 }
 
 /* ==================== 书签卡片 ==================== */
@@ -587,6 +611,7 @@ setInterval(tickClock, 1000 * 15);
 input.focus();
 // 卡片右上角「管理」入口
 document.getElementById('more-sites').onclick = () => { location.href = 'settings.html#startup'; };
+document.getElementById('customize-nt').onclick = () => { location.href = 'settings.html#startup'; };
 </script>
 </body>
 </html>

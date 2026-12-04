@@ -23,7 +23,7 @@ fn main() {
         "pw_autofill", "pw_request_save", "remove_bookmark",
         "create_bookmark_folder", "rename_bookmark_folder", "delete_bookmark_folder", "move_bookmark", "rename_bookmark",
         "rename_folder", "rename_workspace", "reset_settings", "resize_overlay", "reopen_tab",
-        "reveal_download", "save_extensions", "save_settings", "set_autostart",
+        "reveal_download", "open_download_file", "save_extensions", "save_settings", "set_autostart",
         "set_pins", "skip_update", "start_update_download", "install_update", "smart_organize", "sort_tabs",
         "stop_loading", "switch_workspace_cmd", "toggle_bookmark", "toggle_pin",
         "toggle_reader", "toggle_translate",

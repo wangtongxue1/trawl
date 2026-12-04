@@ -215,6 +215,16 @@
     </div>
   </div>
 
+  <!-- Chrome 式下载气泡：点击工具栏下载按钮弹出，查看进度/完成项/打开/定位 -->
+  <div id="dl-bubble" class="hidden" role="dialog" aria-label="下载">
+    <div class="dlb-head">
+      <strong>下载</strong>
+      <button id="dlb-all" title="查看所有下载">查看所有下载</button>
+      <button id="dlb-close" title="关闭">×</button>
+    </div>
+    <div id="dlb-list"></div>
+  </div>
+
   <div id="chrome-toast"></div>
 
   <!-- 自绘询问对话框（替代原生 confirm/prompt，renderer.js 驱动） -->

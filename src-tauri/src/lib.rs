@@ -3523,9 +3523,11 @@ fn translate_via_azure(texts: &[String], to: &str, cred: &TranslateCredentials) 
         cred.azure_endpoint.trim_end_matches('/').to_string()
     };
     let payload: Vec<serde_json::Value> = texts.iter().map(|t| serde_json::json!({ "Text": t })).collect();
+    // 不传 from：让 Azure 自动检测源语言。传 from=auto 在部分订阅上会报 400035
+    // "The source language is not valid"，实测省略后正常返回 detectedLanguage。
     let mut req = client
         .post(format!("{}/translate", endpoint))
-        .query(&[("api-version", "3.0"), ("from", "auto"), ("to", lang)])
+        .query(&[("api-version", "3.0"), ("to", lang)])
         .header("Ocp-Apim-Subscription-Key", cred.azure_key.as_str())
         .header("Content-Type", "application/json");
     if !cred.azure_region.is_empty() {
@@ -3631,8 +3633,9 @@ fn translate_via_baidu(texts: &[String], to: &str, cred: &TranslateCredentials) 
             return Err(format!("百度错误 {}", code));
         }
         let piece = data["trans_result"][0]["dst"].as_str().unwrap_or("").to_string();
-        if piece.is_empty() || piece == *text { return Err("译文为空".to_string()); }
-        out.push(piece);
+        // 译文与原文相同是正常的（本来就是中文/数字/专有名词），不算失败；
+        // 只有接口没返回内容才回退原文占位，避免整批因一段失败。
+        out.push(if piece.is_empty() { text.clone() } else { piece });
     }
     if out.iter().all(|s| s.is_empty()) { return Err("译文为空".to_string()); }
     Ok(out)
@@ -3674,10 +3677,9 @@ fn translate_via_mymemory(texts: &[String], to: &str) -> Result<Vec<String>, Str
             return Err("匿名额度已用完".to_string());
         }
         let piece = data["responseData"]["translatedText"].as_str().unwrap_or("").to_string();
-        if piece.is_empty() || piece == *text {
-            return Err("译文为空".to_string());
-        }
-        out.push(piece);
+        // 容忍单段译文==原文（数字/专有名词/代码本就不翻），
+        // 不能因此让整批失败——之前 40 段里有一段相同就全盘崩溃。
+        out.push(if piece.is_empty() { text.clone() } else { piece });
     }
     if out.iter().all(|s| s.is_empty()) {
         return Err("译文为空".to_string());
@@ -3693,7 +3695,7 @@ fn translate_via_bilibili(texts: &[String], to: &str) -> Result<Vec<String>, Str
     let client = reqwest::blocking::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .connect_timeout(Duration::from_secs(12))
-        .timeout(Duration::from_secs(40))
+        .timeout(Duration::from_secs(45))
         .build()
         .map_err(|e| format!("client: {}", e))?;
 
@@ -3702,33 +3704,44 @@ fn translate_via_bilibili(texts: &[String], to: &str) -> Result<Vec<String>, Str
         "zh" => "简体中文", "zh-TW" => "繁体中文", "en" => "English",
         "ja" => "日本語", "ko" => "한국어", other => other,
     };
-    let body_src = texts.iter().enumerate()
-        .map(|(i, t)| format!("{}|{}", i + 1, t))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let prompt = format!(
-        "Translate each numbered line below into {}. Keep the same number prefix, one line per input, output ONLY the translations with no explanation.\n{}",
-        lang_name, body_src
-    );
-    let payload = serde_json::json!({
-        "model": "Index-Translate-35B-A3B",
-        "messages": [{ "role": "user", "content": prompt }],
-        "stream": false,
-        "thinking": { "type": "disabled" }
-    });
-    let resp = client
-        .post("https://index-translate.bilibili.com/v1/chat/completions")
-        .json(&payload)
-        .send()
-        .map_err(|e| format!("请求失败: {}", e))?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
+    // 分批翻译：实测 40 段一次要 27 秒、长页面必超时 504；
+    // 每批 12 段控制在 ~8 秒，稳定不超时。
+    const BATCH: usize = 12;
+    let mut out = Vec::with_capacity(texts.len());
+    for chunk in texts.chunks(BATCH) {
+        let body_src = chunk.iter().enumerate()
+            .map(|(i, t)| format!("{}|{}", i + 1, t))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let prompt = format!(
+            "Translate each numbered line below into {}. Keep the same number prefix, one line per input, output ONLY the translations with no explanation.\n{}",
+            lang_name, body_src
+        );
+        let payload = serde_json::json!({
+            "model": "Index-Translate-35B-A3B",
+            "messages": [{ "role": "user", "content": prompt }],
+            "stream": false,
+            "thinking": { "type": "disabled" }
+        });
+        let resp = client
+            .post("https://index-translate.bilibili.com/v1/chat/completions")
+            .json(&payload)
+            .send()
+            .map_err(|e| format!("请求失败: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        let data: serde_json::Value = resp.json().map_err(|e| format!("响应解析: {}", e))?;
+        let content = data["choices"][0]["message"]["content"]
+            .as_str()
+            .ok_or_else(|| "响应无译文".to_string())?;
+        let mut piece = parse_numbered_translation(content, chunk.len());
+        // 容忍单段译文==原文，空段用原文补齐，保证长度对齐
+        for (k, item) in piece.iter_mut().enumerate() {
+            if item.is_empty() { *item = chunk[k].clone(); }
+        }
+        out.append(&mut piece);
     }
-    let data: serde_json::Value = resp.json().map_err(|e| format!("响应解析: {}", e))?;
-    let content = data["choices"][0]["message"]["content"]
-        .as_str()
-        .ok_or_else(|| "响应无译文".to_string())?;
-    let out = parse_numbered_translation(content, texts.len());
     if out.iter().all(|s| s.is_empty()) {
         return Err("译文为空".to_string());
     }

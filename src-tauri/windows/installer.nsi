@@ -39,18 +39,17 @@ ${StrLoc}
 !define HOMEPAGE ""
 !define INSTALLMODE "currentUser"
 !define LICENSE ""
-!define INSTALLERICON "E:\Dev\CodeBuddy\yuansou\src-tauri\icons\trawl.ico"
+!define INSTALLERICON "..\..\..\..\icons\trawl.ico"
 !define SIDEBARIMAGE ""
 !define HEADERIMAGE ""
 !define UNINSTALLERICON ""
 !define UNINSTALLERHEADERIMAGE ""
 !define MAINBINARYNAME "trawl"
-!define MAINBINARYSRCPATH "E:\Dev\CodeBuddy\yuansou\src-tauri\target\release\trawl.exe"
+!define MAINBINARYSRCPATH "..\..\trawl.exe"
 !define BUNDLEID "com.trawl.browser"
 !define COPYRIGHT ""
 !define OUTFILE "nsis-output.exe"
 !define ARCH "x64"
-!define ADDITIONALPLUGINSPATH "C:\Users\Administrator\AppData\Local\tauri\NSIS\Plugins\x86-unicode\additional"
 !define ALLOWDOWNGRADES "true"
 !define DISPLAYLANGUAGESELECTOR "false"
 !define INSTALLWEBVIEW2MODE "downloadBootstrapper"
@@ -88,8 +87,7 @@ VIAddVersionKey "LegalCopyright" "${COPYRIGHT}"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 
-# additional plugins
-!addplugindir "${ADDITIONALPLUGINSPATH}"
+; 精简模板：不使用 Tauri 附加插件目录
 
 ; Uninstaller signing command
 !if "${UNINSTALLERSIGNCOMMAND}" != ""
@@ -494,7 +492,7 @@ FunctionEnd
 !insertmacro MUI_LANGUAGE "SimpChinese"
 LangString choowHowToInstall 0 ""
 !insertmacro MUI_RESERVEFILE_LANGDLL
-  !include "E:\Dev\CodeBuddy\yuansou\src-tauri\target\release\nsis\x64\SimpChinese.nsh"
+  !include "SimpChinese.nsh"
 
 Function .onInit
   ${GetOptions} $CMDLINE "/P" $PassiveMode
@@ -676,7 +674,7 @@ Section Install
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ; 精简模板：不检查应用是否运行（避免 nsis_tauri_utils 插件依赖）
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
@@ -793,7 +791,7 @@ Section Uninstall
     !insertmacro NSIS_HOOK_PREUNINSTALL
   !endif
 
-  !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  ; 精简模板：不检查应用是否运行（避免 nsis_tauri_utils 插件依赖）
 
   ; Delete the app directory and its content from disk
   ; Copy main executable

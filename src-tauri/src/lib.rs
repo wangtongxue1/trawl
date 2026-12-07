@@ -637,13 +637,14 @@ fn tauri_origin() -> &'static str {
 /// 当前内置页大量使用内联 <script>/<style>，所以保留 'unsafe-inline'；
 /// 外部脚本、对象、基础 URL、表单提交则严格限制在本地资源。
 fn apply_internal_csp(request: &http::Request<Vec<u8>>, response: &mut http::Response<std::borrow::Cow<'static, [u8]>>) {
-    let allowed_scheme = matches!(
-        request.uri().scheme_str(),
-        Some("tauri") | Some("asset") | Some("http") | Some("https")
-    );
-    if !allowed_scheme {
-        return;
-    }
+    let uri = request.uri();
+    let is_internal = match uri.scheme_str() {
+        Some("tauri") => true,
+        // Windows 内置页走 http://tauri.localhost/，绝不拦截任意远程 http(s) 资源。
+        Some("http") => uri.host_str() == Some("tauri.localhost"),
+        _ => false,
+    };
+    if !is_internal { return; }
     let policy = "default-src 'self' tauri: asset: http://asset.localhost ipc: http://ipc.localhost; script-src 'self' 'unsafe-inline' tauri: asset: http://asset.localhost ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' tauri: asset: http://asset.localhost data: https: http:; font-src 'self' tauri: asset: http://asset.localhost data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' tauri: asset: http://asset.localhost data:; frame-src 'self' tauri: asset: http://asset.localhost; object-src 'none'; base-uri 'self'; form-action 'self'";
     if let Ok(value) = HeaderValue::from_str(policy) {
         response.headers_mut().insert("Content-Security-Policy", value);

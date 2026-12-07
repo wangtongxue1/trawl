@@ -20,6 +20,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
+use http::header::HeaderValue;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{
     webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
@@ -629,6 +630,23 @@ fn tauri_origin() -> &'static str {
         "http://tauri.localhost/"
     } else {
         "tauri://localhost/"
+    }
+}
+
+/// 只给内置页面补 CSP 头；远程标签页使用网站自己的 CSP，不受这里影响。
+/// 当前内置页大量使用内联 <script>/<style>，所以保留 'unsafe-inline'；
+/// 外部脚本、对象、基础 URL、表单提交则严格限制在本地资源。
+fn apply_internal_csp(request: &http::Request<Vec<u8>>, response: &mut http::Response<std::borrow::Cow<'static, [u8]>>) {
+    let allowed_scheme = matches!(
+        request.uri().scheme_str(),
+        Some("tauri") | Some("asset") | Some("http") | Some("https")
+    );
+    if !allowed_scheme {
+        return;
+    }
+    let policy = "default-src 'self' tauri: asset: http://asset.localhost ipc: http://ipc.localhost; script-src 'self' 'unsafe-inline' tauri: asset: http://asset.localhost ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline'; img-src 'self' tauri: asset: http://asset.localhost data: https: http:; font-src 'self' tauri: asset: http://asset.localhost data:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' tauri: asset: http://asset.localhost data:; frame-src 'self' tauri: asset: http://asset.localhost; object-src 'none'; base-uri 'self'; form-action 'self'";
+    if let Ok(value) = HeaderValue::from_str(policy) {
+        response.headers_mut().insert("Content-Security-Policy", value);
     }
 }
 
@@ -1490,6 +1508,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     let builder = WebviewBuilder::new(&label, target)
         .data_directory(webview_data_dir())
         .background_color(bg)
+        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
         // 页面被点一下要通知 chrome（见 PAGE_BRIDGE 注释）
         .initialization_script(PAGE_BRIDGE);
     let builder = builder.on_document_title_changed(move |wv, title| {
@@ -5134,6 +5153,7 @@ fn warm_popups(app: &AppHandle) {
         };
         let builder = WebviewBuilder::new(&label, WebviewUrl::App(warm_basis(kind).into()))
             .data_directory(webview_data_dir())
+            .on_web_resource_request(|request, response| apply_internal_csp(request, response))
             .focused(false)
             .transparent(true);
         if window
@@ -5255,6 +5275,7 @@ fn create_popup(
     let label = gen_id(&format!("overlay-{}", kind));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(versioned_url(&page).parse().expect("popup url")))
         .data_directory(webview_data_dir())
+        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
         // 关键：不传 focused(false) 时 wry 会对新建的 controller 调 MoveFocus，
         // 直接把焦点从地址栏抢走——正在输入的 IME 组合串会被整段丢弃，
         // 回车也会落到浮层上（表现为「输完网址按回车没反应」）。
@@ -7234,6 +7255,7 @@ fn desktop_run() {
                         WebviewUrl::External(versioned_url("index.html").parse().expect("chrome url")),
                     )
                         .data_directory(webview_data_dir())
+                        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
                         // 启动瞬间 chrome 底色：避免窗口先闪一帧黑/白
                         .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff)),
                     tauri::PhysicalPosition::new(0, 0),

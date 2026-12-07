@@ -243,6 +243,9 @@ struct Settings {
     /// 自定义下载目录（绝对路径）。为空表示使用系统「下载」文件夹。
     #[serde(default)]
     download_dir: String,
+    /// 密码验证有效期（秒）：0=每次输入密码都要重新验证，60/300/900 等为可复用时间窗。
+    #[serde(default = "default_password_verify_ttl")]
+    password_verify_ttl: u64,
 }
 
 fn default_close_action() -> String { "tray".into() }
@@ -266,6 +269,7 @@ fn default_newtab_bg() -> String { "plain".into() }
 fn default_close_behavior() -> String { "right".into() }
 fn default_homepage() -> String { "trawl://newtab".into() }
 fn default_font_size() -> i32 { 100 }
+fn default_password_verify_ttl() -> u64 { 300 }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -305,6 +309,7 @@ impl Default for Settings {
             close_action: default_close_action(),
             update_skipped: String::new(),
             download_dir: String::new(),
+            password_verify_ttl: default_password_verify_ttl(),
         }
     }
 }
@@ -582,14 +587,18 @@ fn now_ts() -> u64 {
 /// 最近一次验证是否在有效期内。用于让“显示 / 复制 / 编辑 / 安全检查”等
 /// 敏感操作共享一次本机身份验证，避免每次点击都重复弹系统验证框。
 fn pw_recently_verified(app: &AppHandle) -> bool {
-    const VERIFY_WINDOW_SECS: u64 = 5 * 60;
     let state = app.state::<AppState>();
+    let ttl = state.settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .password_verify_ttl;
+    if ttl == 0 { return false; }
     let verified_at = state
         .pw_verified_at
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .to_owned();
-    now_ts().checked_sub(verified_at).unwrap_or(u64::MAX) <= VERIFY_WINDOW_SECS
+    now_ts().checked_sub(verified_at).unwrap_or(u64::MAX) <= ttl
 }
 
 fn data_root() -> PathBuf {

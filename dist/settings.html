@@ -511,6 +511,15 @@ kbd {
           <div class="info"><div class="t">地址栏自动补全</div><div class="d">点击地址栏时立刻给出历史与收藏建议；关闭后只有开始输入才显示。</div></div>
           <label class="switch"><input type="checkbox" id="set-autocomplete"><span class="slider"></span></label>
         </div>
+        <div class="row">
+          <div class="info"><div class="t">密码验证有效期</div><div class="d">验证一次后，多久内查看/复制/编辑密码不用再次验证。共用电脑建议选“每次验证”。</div></div>
+          <select id="set-pw-ttl">
+            <option value="0">每次验证</option>
+            <option value="60">1 分钟</option>
+            <option value="300">5 分钟（默认）</option>
+            <option value="900">15 分钟</option>
+          </select>
+        </div>
       </div>
       <div class="card">
         <div class="card-title">本机密码管理</div>
@@ -1051,6 +1060,7 @@ const DEFAULTS = {
   showExtBtn: true, showHistoryBtn: true, showDlBtn: true,
   closeAction: 'tray', updateSkipped: '',
   downloadDir: '',
+  passwordVerifyTtl: 300,
 };
 function withDefaults(raw) {
   const s = Object.assign({}, DEFAULTS, raw || {});
@@ -1146,6 +1156,7 @@ async function load() {
   $('set-shortcuts').checked = S.showShortcuts !== false;
   $('set-tablist').checked = S.showTablistBtn !== false;
   $('set-autocomplete').checked = S.autocomplete !== false;
+  $('set-pw-ttl').value = String(S.passwordVerifyTtl ?? 300);
   $('set-motion').checked = !!S.reduceMotion;
   $('set-contrast').checked = !!S.highContrast;
   $('set-autostart').checked = !!S.autostart;
@@ -1373,6 +1384,7 @@ on('set-tablist', (e) => { S.showTablistBtn = e.target.checked; persist(); });
 on('set-clock', (e) => { S.showClock = e.target.checked; persist(); });
 on('set-shortcuts', (e) => { S.showShortcuts = e.target.checked; persist(); });
 on('set-autocomplete', (e) => { S.autocomplete = e.target.checked; persist(); });
+on('set-pw-ttl', (e) => { S.passwordVerifyTtl = parseInt(e.target.value, 10) || 0; persist(); });
 on('set-motion', (e) => { S.reduceMotion = e.target.checked; persist(); });
 on('set-contrast', (e) => { S.highContrast = e.target.checked; persist(); });
 on('set-autostart', async (e) => {

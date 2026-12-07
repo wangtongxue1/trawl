@@ -628,7 +628,6 @@ function render() {
   // 工具栏按钮显隐：可在「设置-外观」开关，也可以右键按钮直接隐藏
   $('#btn-history').classList.toggle('hidden', state.settings?.showHistoryBtn === false);
   try {
-    localStorage.setItem('trawl-settings', JSON.stringify(state.settings));
     localStorage.setItem('trawl-theme', resolved);
     localStorage.setItem('trawl-accent', accent);
   } catch {}
@@ -1025,7 +1024,7 @@ async function translateCurrent(to) {
   }
   const ext = await extState('trawl-translate');
   if (!ext.enabled) {
-    chromeToast('网页翻译插件未开启，请到扩展程序页打开');
+    chromeToast('网页翻译插件未开启，请到「工具与扩展」页打开');
     return;
   }
   let target = to;
@@ -1052,7 +1051,7 @@ async function openTranslateMenu() {
   if (!ext.enabled) {
     openCtxMenuAt(Math.round(r.right - 190), Math.round(r.bottom + 8),
       [{ label: '网页翻译插件未开启', disabled: true },
-       { label: '前往扩展程序页开启', run: openExtensions }], 190);
+       { label: '前往工具与扩展页开启', run: openExtensions }], 190);
     return;
   }
   if (ext.cfg.target) def = String(ext.cfg.target);
@@ -1135,8 +1134,8 @@ address.addEventListener('focus', () => beginEdit(true));
 address.addEventListener('click', () => beginEdit(true));
 
 address.addEventListener('input', (e) => {
-  // 自动补全关闭时，第一下输入才把建议面板叫出来
-  if (!qbShown) openQuickbar();
+  // 自动补全关闭时不再主动弹建议；保留手动聚焦地址栏时已打开的建议
+  if (!qbShown && state.settings?.autocomplete !== false) openQuickbar();
   invoke('push_suggest', { q: address.value }).catch(() => {});
 });
 
@@ -1368,6 +1367,7 @@ function chromeToast(msg) {
   chromeToastTimer = setTimeout(() => el.classList.remove('on'), 2200);
 }
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
+listen('tray-hint', () => chromeToast('元搜已缩到托盘；右键托盘图标可退出，或在设置中改为直接退出'));
 // 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
 // 后端下载开始时自动弹出下载气泡（Chrome 行为）
 listen('open-downloads', () => openDlBubble());
@@ -1438,18 +1438,39 @@ $('#cg-ok').onclick = () => { cgMask.classList.add('hidden'); invoke('force_clos
 
 /* ---- 更新提示：启动检测到新版本时右上角滑入（Edge 式） ---- */
 const ubBanner = $('#update-banner');
-let ubVersion = '', ubUrl = '';
+let ubVersion = '', ubUrl = '', ubInstall = null;
 listen('update-available', (ev) => {
   const p = ev.payload || {};
   if (!p.has_update) return;
   ubVersion = p.latest || '';
   ubUrl = p.url || '';
+  ubInstall = null;
   $('#ub-title').textContent = `Trawl 新版本 v${ubVersion} 可用`;
   $('#ub-desc').textContent = '新版已在云端就绪，可在应用内直接下载安装包。';
+  $('#ub-install').classList.add('hidden');
+  $('#ub-now').classList.remove('hidden');
   ubBanner.classList.remove('hidden');
   clearTimeout(ubBanner._t);
   ubBanner._t = setTimeout(() => ubBanner.classList.add('hidden'), 30000);
 });
+listen('update-downloaded', (ev) => {
+  const p = ev.payload || {};
+  ubInstall = { path: p.path || '', kind: p.kind || '' };
+  $('#ub-title').textContent = '新版已下载完成';
+  $('#ub-desc').textContent = (p.name || '安装包') + ' 已下载，安装时可能需要确认系统权限。';
+  $('#ub-install').classList.remove('hidden');
+  $('#ub-now').classList.add('hidden');
+  ubBanner.classList.remove('hidden');
+  clearTimeout(ubBanner._t);
+  // 下载完成的安装提示停留久一点，避免用户没看到就消失
+  ubBanner._t = setTimeout(() => ubBanner.classList.add('hidden'), 60000);
+});
+$('#ub-install').onclick = () => {
+  if (ubInstall && ubInstall.path) {
+    invoke('install_update', { path: ubInstall.path, kind: ubInstall.kind }).catch(() => {});
+  }
+  ubBanner.classList.add('hidden');
+};
 $('#ub-now').onclick = () => {
   invoke('start_update_download').catch(() => {});
   ubBanner.classList.add('hidden');
@@ -1618,6 +1639,7 @@ document.addEventListener('keydown', (e) => {
       if (k === 't') { invoke('new_tab'); e.preventDefault(); }
       if (k === 'n') { invoke('open_standalone_window', { incognito: false }); e.preventDefault(); }
       if (k === 'p') { invoke('print_page'); e.preventDefault(); }
+      if (k === 'j') { openDownloads(); e.preventDefault(); }
       if (k === 'l') { address.focus(); beginEdit(true); e.preventDefault(); }
       if (k === 'k') { openPalette(); e.preventDefault(); }  // 与三处文案一致：Ctrl+K = 命令面板
       if (k === 'f') { openFindbar(); e.preventDefault(); }

@@ -44,6 +44,8 @@ const CHROME_LABEL: &str = "ui";
 
 /// 关闭确认插件放行的窗口关闭（用户在确认框里点了「全部关闭」）
 static CLOSE_BYPASS: AtomicBool = AtomicBool::new(false);
+/// 关闭到托盘的轻提示只显示一次，避免每次关窗都打扰
+static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 
 // ==================== 数据模型 ====================
 
@@ -84,6 +86,12 @@ struct DownloadInfo {
     /// 老状态文件无此字段，反序列化时补空串。
     #[serde(default)]
     error: String,
+    /// 最近一次采样的下载速度（字节/秒），0 表示暂无数据
+    #[serde(default)]
+    speed_bps: u64,
+    /// 预计剩余秒数，0 表示无法估算
+    #[serde(default)]
+    eta_secs: u64,
 }
 
 /// 通用右键菜单项（标签页 / 书签栏 / 工作区共用同一个浮层）
@@ -231,6 +239,9 @@ struct Settings {
     /// 已选择「以后再说」的更新版本号，避免每次启动都提醒
     #[serde(default)]
     update_skipped: String,
+    /// 自定义下载目录（绝对路径）。为空表示使用系统「下载」文件夹。
+    #[serde(default)]
+    download_dir: String,
 }
 
 fn default_close_action() -> String { "tray".into() }
@@ -292,6 +303,7 @@ impl Default for Settings {
             show_dl_btn: true,
             close_action: default_close_action(),
             update_skipped: String::new(),
+            download_dir: String::new(),
         }
     }
 }
@@ -585,6 +597,16 @@ fn webview_data_dir() -> PathBuf {
     data_root().join("webview-data")
 }
 
+/// 无痕窗口使用独立且随机关闭即删除的 WebView2 数据目录，避免 Cookie/登录态与正常窗口共享。
+#[cfg(desktop)]
+fn incognito_data_dir(label: &str) -> PathBuf {
+    let root = std::env::temp_dir()
+        .join("trawl-incognito")
+        .join(label);
+    let _ = std::fs::create_dir_all(&root);
+    root
+}
+
 /// 注：WebView2 的 additional_browser_args 保持 wry 默认值，不额外注入第三方
 /// Chromium flag（微软官方明确警告生产环境勿用未文档的 flag，如
 /// --renderer-process-limit，可能随时失效/导致崩溃）。内存治理改用生命周期策略。
@@ -661,6 +683,8 @@ fn resolve_input(input: &str, settings: &Settings) -> String {
         engine.template.replace("{query}", &q)
     } else if engine.template.contains("%s") {
         engine.template.replace("%s", &q)
+    } else if engine.template.contains("{q}") {
+        engine.template.replace("{q}", &q)
     } else {
         format!("{}{}", engine.template, q)
     }
@@ -805,6 +829,27 @@ fn notify_download(app: &AppHandle, title: &str, body: &str) {
         .show();
 }
 
+/// 下载目录：优先用设置里的自定义绝对路径，否则回退系统「下载」文件夹。
+#[cfg(desktop)]
+fn effective_download_dir(app: &AppHandle) -> PathBuf {
+    let custom = app
+        .state::<AppState>()
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .download_dir
+        .clone();
+    if !custom.trim().is_empty() {
+        let path = PathBuf::from(custom.trim());
+        if path.is_absolute() && path.is_dir() {
+            return path;
+        }
+    }
+    app.path()
+        .download_dir()
+        .unwrap_or_else(|_| std::env::temp_dir())
+}
+
 // ==================== 后端接管下载 ====================
 
 /// 目标路径若已存在则生成 "名字 (1).ext" 风格的新路径
@@ -861,6 +906,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
                 ts: now_ts(),
                 id: id.clone(),
                 error: String::new(),
+                speed_bps: 0,
+                eta_secs: 0,
             });
             if list.len() > DOWNLOAD_CAP {
                 let excess = list.len() - DOWNLOAD_CAP;
@@ -870,7 +917,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         push_state(&app);
 
         // 按 id 定位记录（不再按 url 反查），避免同 URL 并发下载互相覆盖
-        let mark = |app: &AppHandle, state: &str, received: u64, total: u64, path: &std::path::Path| {
+        let mark = |app: &AppHandle, state: &str, received: u64, total: u64, path: &std::path::Path, speed_bps: u64, eta_secs: u64| {
             let st = app.state::<AppState>();
             let mut list = st.downloads.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(d) = list.iter_mut().find(|d| d.id == id) {
@@ -882,6 +929,8 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
                 d.total = total;
                 d.path = path.display().to_string();
                 d.ts = now_ts();
+                d.speed_bps = speed_bps;
+                d.eta_secs = eta_secs;
             }
         };
         // 中断收口：保留半成品文件与已下载字节，标为可重试；用于暂停/慢网络/连接被断开
@@ -1004,7 +1053,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         } else {
             (chunk_len, 0)
         };
-        mark(&app, "started", received_init, total, &dest);
+        mark(&app, "started", received_init, total, &dest, 0, 0);
         let dl_name = dest.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "下载".into());
         let _ = app.emit_to(CHROME_LABEL, "download-toast", serde_json::json!({ "kind": "started", "name": dl_name, "id": id }));
         // 下载开始就弹出下载面板，像 Edge 那样立刻让用户看到进度
@@ -1033,6 +1082,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         };
         use std::io::{Read, Write};
         let mut received: u64 = received_init;
+        let mut last_received: u64 = received_init;
         let mut last_emit = std::time::Instant::now();
         let mut buf = vec![0u8; 64 * 1024];
         loop {
@@ -1055,7 +1105,15 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
                     }
                     received += n as u64;
                     if last_emit.elapsed().as_millis() >= 400 {
-                        mark(&app, "started", received, total, &dest);
+                        let elapsed = last_emit.elapsed().as_secs_f64();
+                        let speed = if elapsed > 0.0 {
+                            ((received.saturating_sub(last_received)) as f64 / elapsed) as u64
+                        } else { 0 };
+                        let eta = if speed > 0 && total > received {
+                            ((total - received) / speed) as u64
+                        } else { 0 };
+                        mark(&app, "started", received, total, &dest, speed, eta);
+                        last_received = received;
                         push_state(&app);
                         last_emit = std::time::Instant::now();
                     }
@@ -1069,7 +1127,7 @@ fn spawn_download(app: AppHandle, url: String, dest: std::path::PathBuf, resume_
         let _ = file.flush();
         // total == 0 表示服务器未给出长度（如 chunked），正常读到 EOF 即成功
         if total == 0 || received >= total {
-            mark(&app, "done", received, total, &dest);
+            mark(&app, "done", received, total, &dest, 0, 0);
             app.state::<AppState>().cancel_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
             app.state::<AppState>().pause_tokens.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
         } else {
@@ -1511,6 +1569,11 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     let builder = builder.on_download(move |_wv, event| {
         match event {
             DownloadEvent::Requested { url, destination } => {
+                let dir = effective_download_dir(&app_dl);
+                let destination = destination
+                    .file_name()
+                    .map(|name| dir.join(name))
+                    .unwrap_or(destination);
                 // 记录创建与 id 生成统一放到 spawn_download：进度按 id 定位，
                 // 同 URL 并发下载互不覆盖（不再按 url 反查/去重）。
                 spawn_download(app_dl.clone(), url.to_string(), destination.clone(), 0);
@@ -3664,7 +3727,7 @@ fn translate_via_mymemory(texts: &[String], to: &str) -> Result<Vec<String>, Str
     let client = reqwest::blocking::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .connect_timeout(Duration::from_secs(8))
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(25))
         .build()
         .map_err(|e| format!("client: {}", e))?;
     let target = match tr_lang_code(to) {
@@ -3673,15 +3736,15 @@ fn translate_via_mymemory(texts: &[String], to: &str) -> Result<Vec<String>, Str
         other => other,
     };
     let langpair = format!("autodetect|{}", target);
+    // MyMemory 支持 ||| 分隔批量翻译：一次请求翻多段，返回用 | 分隔。
+    // 之前逐段请求 40 段 = 40 次 HTTP，慢且易触发匿名额度限流。
+    const BATCH: usize = 10;
     let mut out = Vec::with_capacity(texts.len());
-    for text in texts {
-        if text.trim().is_empty() {
-            out.push(String::new());
-            continue;
-        }
+    for chunk in texts.chunks(BATCH) {
+        let joined = chunk.join("|||");
         let resp = client
             .get("https://api.mymemory.translated.net/get")
-            .query(&[("q", text.as_str()), ("langpair", langpair.as_str())])
+            .query(&[("q", joined.as_str()), ("langpair", langpair.as_str())])
             .send()
             .map_err(|e| format!("请求失败: {}", e))?;
         if !resp.status().is_success() {
@@ -3691,10 +3754,17 @@ fn translate_via_mymemory(texts: &[String], to: &str) -> Result<Vec<String>, Str
         if data["quotaFinished"].as_bool().unwrap_or(false) {
             return Err("匿名额度已用完".to_string());
         }
-        let piece = data["responseData"]["translatedText"].as_str().unwrap_or("").to_string();
-        // 容忍单段译文==原文（数字/专有名词/代码本就不翻），
-        // 不能因此让整批失败——之前 40 段里有一段相同就全盘崩溃。
-        out.push(if piece.is_empty() { text.clone() } else { piece });
+        let translated = data["responseData"]["translatedText"].as_str().unwrap_or("");
+        // 按 | 拆回各段；段数不符时降级用原文补齐，保证长度对齐
+        let pieces: Vec<&str> = translated.split('|').collect();
+        for (k, original) in chunk.iter().enumerate() {
+            if original.trim().is_empty() {
+                out.push(String::new());
+            } else {
+                out.push(pieces.get(k).filter(|s| !s.is_empty())
+                    .map(|s| s.to_string()).unwrap_or_else(|| original.clone()));
+            }
+        }
     }
     if out.iter().all(|s| s.is_empty()) {
         return Err("译文为空".to_string());
@@ -4300,6 +4370,7 @@ fn is_internal_caller(app: &AppHandle, webview: &Webview) -> bool {
 
 /// 弹一个原生确认框。必须在工作线程调用（主线程会卡死 UI）。
 #[cfg(desktop)]
+#[allow(dead_code)]
 fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &str) -> bool {
     let (tx, rx) = std::sync::mpsc::channel();
     let app = app.clone();
@@ -5730,6 +5801,7 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
         st.downloads.lock().unwrap_or_else(|e| e.into_inner()).push(DownloadInfo {
             url: info.asset_url.clone(), state: "started".into(), path: dest_s.clone(),
             received: 0, total: info.asset_size, ts: now_ts(), id: id.clone(), error: String::new(),
+            speed_bps: 0, eta_secs: 0,
         });
     }
     push_state(&app);
@@ -5779,6 +5851,7 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
             Err(_) => { fail(&app, "写盘失败"); return; }
         };
         let mut received: u64 = 0;
+        let mut last_received: u64 = 0;
         let mut last = std::time::Instant::now();
         let mut buf = vec![0u8; 128 * 1024];
         loop {
@@ -5789,9 +5862,18 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
                     if let Err(_) = file.write_all(&buf[..n]) { fail(&app, "写盘失败"); return; }
                     received += n as u64;
                     if last.elapsed().as_millis() >= 300 {
+                        let elapsed = last.elapsed().as_secs_f64();
+                        let speed = if elapsed > 0.0 {
+                            ((received.saturating_sub(last_received)) as f64 / elapsed) as u64
+                        } else { 0 };
+                        let eta = if speed > 0 && total > received {
+                            ((total - received) / speed) as u64
+                        } else { 0 };
                         if let Some(d) = app.state::<AppState>().downloads.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().find(|d| d.id == id) {
                             d.received = received; d.total = total;
+                            d.speed_bps = speed; d.eta_secs = eta;
                         }
+                        last_received = received;
                         push_state(&app);
                         last = std::time::Instant::now();
                     }
@@ -5815,9 +5897,7 @@ fn spawn_update_download(app: AppHandle, info: UpdateInfo) {
         notify_download(&app, "更新已下载", &info.asset_name);
         *app.state::<AppState>().last_save.lock().unwrap_or_else(|e| e.into_inner()) = None;
         push_state(&app);
-        if ask_native(&app, "更新已下载", &format!("{} 已下载完成。\n安装程序可能需要管理员权限。\n\n现在安装吗？", info.asset_name), "立即安装", "稍后安装") {
-            install_update_inner(&app, &dest_s, &info.installer_kind);
-        }
+        // 不再弹原生确认框打断用户；横幅提供「安装」按钮，用户自行决定时机。
     });
 }
 
@@ -5885,8 +5965,8 @@ fn open_external(app: AppHandle, url: String) {
     }
 }
 
-/// 启动 3 秒后后台检查更新；有新版本且用户没跳过该版本时弹原生确认框。
-/// 原生对话框由系统管理层级，不会被首页 tab webview 覆盖（DOM 横幅会）。
+/// 启动 3 秒后后台检查更新；有新版本且用户没跳过该版本时发非模态横幅事件。
+/// 横幅由 chrome webview 显示，不打断启动流程；用户可选择下载或跳过。
 #[cfg(desktop)]
 fn startup_update_check(app: AppHandle) {
     std::thread::spawn(move || {
@@ -5903,29 +5983,7 @@ fn startup_update_check(app: AppHandle) {
         if skipped == info.latest {
             return;
         }
-        let notes = info.notes.trim();
-        let note_text = if notes.is_empty() {
-            String::new()
-        } else {
-            let n: String = notes.chars().take(300).collect();
-            format!("\n\n更新说明：{}", n)
-        };
-        let message = format!(
-            "发现新版本 v{}。\n{}{}\n\n点「下载并安装」直接在应用内下载安装包，或「以后再说」跳过此版本。",
-            info.latest,
-            note_text,
-            if notes.chars().count() > 300 { "…" } else { "" }
-        );
-        if ask_native(&app, "发现新版本", &message, "下载并安装", "以后再说") {
-            if info.asset_url.is_empty() {
-                open_external(app.clone(), info.url.clone());
-            } else {
-                spawn_update_download(app.clone(), info.clone());
-                let _ = app.emit_to(CHROME_LABEL, "open-downloads", serde_json::json!({}));
-            }
-        } else {
-            skip_update(app.clone(), info.latest.clone());
-        }
+        let _ = app.emit_to(CHROME_LABEL, "update-available", info);
     });
 }
 
@@ -6075,17 +6133,36 @@ fn open_standalone_window(app: AppHandle, incognito: bool) {
         .default_window_icon()
         .cloned()
         .expect("应用图标缺失（打包配置未包含 icon）");
-    let built = WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.parse().expect("standalone url")))
+    let mut builder =
+        WebviewWindowBuilder::new(&app, &label, WebviewUrl::External(url.parse().expect("standalone url")))
         .title(title)
         .icon(icon)
         .expect("设置窗口图标失败")
         .inner_size(1000.0, 720.0)
-        .min_inner_size(480.0, 360.0)
-        .build();
+        .min_inner_size(480.0, 360.0);
+    if incognito {
+        let data_dir = incognito_data_dir(&label);
+        builder = builder.data_directory(data_dir);
+    }
+    let built = builder.build();
     #[cfg(windows)]
     if let Ok(w) = &built {
         if let Ok(raw) = w.hwnd() {
             apply_taskbar_icon(raw.0 as *mut std::ffi::c_void, false);
+        }
+    }
+    if incognito {
+        if let Ok(w) = &built {
+            let data_dir = incognito_data_dir(&label);
+            w.on_window_event(move |event| {
+                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                    let dir = data_dir.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(300));
+                        let _ = std::fs::remove_dir_all(&dir);
+                    });
+                }
+            });
         }
     }
     drop(built);
@@ -6253,14 +6330,18 @@ struct BackupPayload {
 /// 导出备份：历史/书签/设置/下载 -> 下载目录 trawl-backup-<时间戳>.json，返回绝对路径；失败返回空串
 #[tauri::command]
 #[cfg(desktop)]
-fn export_backup(app: AppHandle) -> String {
+fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> String {
     let st = app.state::<AppState>();
     let payload = BackupPayload {
         version: 1,
         exported_at: now_ts(),
         history: st.history.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         bookmarks: st.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone(),
-        passwords: load_pw_records(),
+        passwords: if include_passwords.unwrap_or(false) {
+            load_pw_records()
+        } else {
+            Vec::new()
+        },
         settings: st.settings.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         downloads: st.downloads.lock().unwrap_or_else(|e| e.into_inner()).clone(),
     };
@@ -6654,11 +6735,23 @@ fn open_dir(dir: PathBuf) {
 #[tauri::command]
 #[cfg(desktop)]
 fn open_download_dir(app: AppHandle) {
-    let dir = app
-        .path()
-        .download_dir()
-        .unwrap_or_else(|_| PathBuf::from("."));
-    open_dir(dir);
+    open_dir(effective_download_dir(&app));
+}
+
+/// 选择下载目录：系统文件夹对话框，返回路径；取消返回空串。
+#[tauri::command]
+#[cfg(desktop)]
+async fn choose_download_dir(app: AppHandle) -> String {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// 打开应用数据目录（状态、书签、历史等都存在这里）
@@ -6997,6 +7090,7 @@ fn desktop_run() {
             reveal_download,
             open_download_file,
             open_download_dir,
+            choose_download_dir,
             open_data_dir,
             open_ctxmenu,
             get_ctxmenu,
@@ -7229,6 +7323,11 @@ fn desktop_run() {
                         // 托盘还没建（理论上 setup 就建了）就兜底提示，避免窗口"消失"
                         if app2.tray_by_id("trawl-tray").is_none() {
                             let _ = window.show();
+                        } else if !TRAY_HINT_SHOWN.swap(true, Ordering::SeqCst) {
+                            let app3 = app2.clone();
+                            std::thread::spawn(move || {
+                                let _ = app3.emit_to(CHROME_LABEL, "tray-hint", ());
+                            });
                         }
                     }
                 }

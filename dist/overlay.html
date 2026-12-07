@@ -910,7 +910,6 @@ function toggleImport() {
 }
 
 let dlTimer = null;
-const dlLast = new Map();
 
 function fmtBytes(n) {
   if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
@@ -1010,21 +1009,14 @@ async function openDownloads() {
     const fill = document.createElement('i');
     bar.appendChild(fill);
     if (d.state === 'started' || d.state === 'paused') {
-      // 速度/剩余时间：两次轮询之间的增量（后端 ts 每次进度更新都会刷新）
+      // 速度/剩余时间由后端按实际写入字节采样，前端直接展示（面板重开也有数据）
       let speedTxt = '';
-      const prev = dlLast.get(d.id);
-      const nowMs = Date.now();
-      if (prev && prev.received <= d.received && nowMs > prev.at) {
-        const bps = (d.received - prev.received) * 1000 / (nowMs - prev.at);
-        if (bps > 0) {
-          speedTxt = ' · ' + fmtBytes(Math.round(bps)) + '/s';
-          if (d.total > d.received) {
-            const sec = Math.ceil((d.total - d.received) / bps);
-            speedTxt += ' · 剩余 ' + (sec >= 60 ? Math.ceil(sec / 60) + ' 分' : sec + ' 秒');
-          }
+      if (d.speedBps > 0) {
+        speedTxt = ' · ' + fmtBytes(d.speedBps) + '/s';
+        if (d.etaSecs > 0) {
+          speedTxt += ' · 剩余 ' + (d.etaSecs >= 60 ? Math.ceil(d.etaSecs / 60) + ' 分' : d.etaSecs + ' 秒');
         }
       }
-      dlLast.set(d.id, { received: d.received, at: nowMs });
       if (d.total > 0) {
         const pct = Math.min(100, Math.round(d.received * 100 / d.total));
         meta.textContent = (d.state === 'paused' ? '已暂停 · ' : '') + pct + '% · ' + fmtBytes(d.received) + '/' + fmtBytes(d.total) + speedTxt;

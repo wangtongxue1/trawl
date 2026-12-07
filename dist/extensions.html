@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light" data-accent="green">
 <head>
 <meta charset="UTF-8">
-<title>扩展程序 - Trawl</title>
+<title>工具与扩展 - Trawl</title>
 <style>
 :root {
   --accent: #10b981; --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
@@ -224,10 +224,10 @@ kbd {
 
 <div class="topbar">
   <svg class="ic logo" viewBox="0 0 24 24" style="stroke:var(--accent)"><use href="#i-ext" fill="none"/></svg>
-  <h1>扩展程序</h1>
+  <h1>工具与扩展</h1>
   <div class="search-wrap">
     <svg class="ic"><use href="#i-search"/></svg>
-    <input id="q" type="text" placeholder="搜索扩展程序" autocomplete="off" spellcheck="false">
+    <input id="q" type="text" placeholder="搜索工具与扩展" autocomplete="off" spellcheck="false">
   </div>
   <label class="dev-mode">
     开发者模式
@@ -236,13 +236,13 @@ kbd {
 </div>
 
 <div class="actionbar">
-  <button class="chip" id="btn-load" disabled><svg class="ic"><use href="#i-folder"/></svg>加载未打包的扩展程序</button>
+  <button class="chip" id="btn-load" disabled><svg class="ic"><use href="#i-folder"/></svg>加载本地扩展目录</button>
   <button class="chip" id="btn-update"><svg class="ic"><use href="#i-refresh"/></svg>刷新本地列表</button>
 </div>
 
 <div class="body">
   <aside class="sidenav" id="nav">
-    <div class="item active" data-view="mine"><svg class="ic"><use href="#i-ext"/></svg>我的扩展程序</div>
+    <div class="item active" data-view="mine"><svg class="ic"><use href="#i-ext"/></svg>我的工具与扩展</div>
     <div class="item" data-view="kbd"><svg class="ic"><use href="#i-kbd"/></svg>键盘快捷键</div>
     <div class="sep"></div>
     <div class="hint" style="padding-bottom:2px">扩展兼容说明</div>
@@ -259,7 +259,7 @@ kbd {
 
   <main class="content" id="view-mine">
     <div class="sec-title">
-      <span>我的扩展程序</span>
+      <span>我的工具与扩展</span>
       <span class="sub" id="mine-sub"></span>
     </div>
     <div class="grid" id="grid-all"></div>

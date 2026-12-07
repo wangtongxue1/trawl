@@ -578,6 +578,19 @@ fn now_ts() -> u64 {
         .as_secs()
 }
 
+/// 最近一次验证是否在有效期内。用于让“显示 / 复制 / 编辑 / 安全检查”等
+/// 敏感操作共享一次本机身份验证，避免每次点击都重复弹系统验证框。
+fn pw_recently_verified(app: &AppHandle) -> bool {
+    const VERIFY_WINDOW_SECS: u64 = 5 * 60;
+    let state = app.state::<AppState>();
+    let verified_at = state
+        .pw_verified_at
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .to_owned();
+    now_ts().checked_sub(verified_at).unwrap_or(u64::MAX) <= VERIFY_WINDOW_SECS
+}
+
 fn data_root() -> PathBuf {
     // Windows：%USERPROFILE%\AppData\LocalLow\Trawl（沿用历史位置）
     // macOS：~/Library/Application Support/Trawl
@@ -4413,7 +4426,12 @@ fn caller_host(app: &AppHandle, webview: &Webview) -> Option<String> {
 /// 站点匹配：凭据 site 的 host 与调用方 host 相同 / 互为子域。
 fn site_matches(credential_site: &str, host: &str) -> bool {
     let ch = pw_host_of(credential_site).to_lowercase();
-    !ch.is_empty() && (ch == host || ch.ends_with(&format!(".{}", host)) || host.ends_with(&format!(".{}", ch)))
+    if ch.is_empty() || host.is_empty() {
+        return false;
+    }
+    // 只放行精确匹配，以及“凭据存的是父域、当前页是其子域”的常见场景。
+    // 不再允许子域凭据反向匹配父域，避免 evil.example.com 上的脚本给 example.com 种凭据。
+    ch == host || host.ends_with(&format!(".{}", ch))
 }
 
 /// 后端直接把密码填入页面输入框：明文只在 Rust→webview.eval 之间传递，
@@ -4474,9 +4492,11 @@ fn pw_request_save(
 #[tauri::command]
 fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, String> {
     // 远程页没有 pw_reveal 权限；这里只允许多 webview 架构里的内部页。
-    // 按 Edge 默认体验，内部页查看明文不再做二次验证，也不使用一次性令牌。
     if !is_internal_caller(&app, &webview) {
         return Err("仅本机界面可查看密码".to_string());
+    }
+    if !pw_recently_verified(&app) {
+        return Err("需要重新验证本机身份".to_string());
     }
     let record = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
@@ -4494,7 +4514,10 @@ fn pw_confirm_insecure(app: AppHandle) {
 
 /// 后端安全检查：只返回重复/弱口令的条目 id，不返回明文密码本身
 #[tauri::command]
-fn pw_check() -> serde_json::Value {
+fn pw_check(app: AppHandle) -> serde_json::Value {
+    if !pw_recently_verified(&app) {
+        return serde_json::json!({ "need_verify": true, "reused": [], "weak": [] });
+    }
     let mut plaintexts: Vec<(String, String)> = Vec::new();
     for r in load_pw_records() {
         if let Ok(p) = pw_unprotect(&r.id, &r.blob) {
@@ -6330,8 +6353,12 @@ struct BackupPayload {
 /// 导出备份：历史/书签/设置/下载 -> 下载目录 trawl-backup-<时间戳>.json，返回绝对路径；失败返回空串
 #[tauri::command]
 #[cfg(desktop)]
-fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> String {
-    let st = app.state::<AppState>();
+fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> Result<String, String> {
+    let st: tauri::State<'_, AppState> = app.state::<AppState>();
+    if include_passwords == Some(true) && !pw_recently_verified(&app) {
+        debug_log("导出备份被拒绝：包含密码但近期未通过本机身份验证");
+        return Err("需要重新验证本机身份后才能导出密码".into_owned());
+    }
     let payload = BackupPayload {
         version: 1,
         exported_at: now_ts(),
@@ -6349,31 +6376,31 @@ fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> String {
         Ok(j) => j,
         Err(e) => {
             debug_log(&format!("导出备份失败：序列化失败 {}", e));
-            return String::new();
+            return Err(format!("备份序列化失败: {}", e));
         }
     };
     let dir = match app.path().download_dir() {
         Ok(d) => d,
         Err(e) => {
             debug_log(&format!("导出备份失败：获取下载目录失败 {}", e));
-            return String::new();
+            return Err(format!("获取下载目录失败: {}", e));
         }
     };
     if let Err(e) = std::fs::create_dir_all(&dir) {
         debug_log(&format!("导出备份失败：创建目录失败 {}", e));
-        return String::new();
+        return Err(format!("创建目录失败: {}", e));
     }
     let path = dir.join(format!("trawl-backup-{}.json", now_ts()));
     if let Err(e) = write_atomic(&path, &json) {
         debug_log(&format!("导出备份失败：写盘失败 {}", e));
-        return String::new();
+        return Err(format!("写盘失败: {}", e));
     }
     let out = path.to_string_lossy().into_owned();
     debug_log(&format!(
         "导出备份成功 path={} 历史={} 书签={} 密码={} 下载={}",
         out, payload.history.len(), payload.bookmarks.len(), payload.passwords.len(), payload.downloads.len()
     ));
-    out
+    Ok(out)
 }
 
 /// 导入备份：校验版本/结构，按 url/site 去重合并回各状态并持久化；失败返回 false

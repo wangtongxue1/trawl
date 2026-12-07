@@ -1479,12 +1479,32 @@ document.getElementById('btn-export-backup').onclick = async () => {
   const btn = document.getElementById('btn-export-backup');
   btn.disabled = true;
   try {
-    const includePasswords = await confirmBox(
-      '默认不导出密码。若包含密码，备份为密文（仅同一台电脑、同一系统账户可恢复），请妥善保管。是否包含密码？',
-      '备份范围',
-      '包含密码'
-    );
-    // 取消 = 不含密码；确定 = 包含密码。两类都继续导出，只是范围不同。
+    const mode = await askBox({
+      title: '备份范围',
+      msg: '默认导出历史、书签、设置和下载记录，不包含密码。\n请输入 1 或 2 后点确定：\n1 = 不含密码（推荐）\n2 = 包含密码（需本机验证）',
+      input: true,
+      value: '1',
+      okText: '确定',
+    });
+    if (mode === null) return;
+    const choice = String(mode).trim();
+    if (choice !== '1' && choice !== '2') { backupNotice('已取消导出'); return; }
+    const includePasswords = choice === '2';
+    if (includePasswords === true) {
+      let status = 'denied';
+      try { status = await window.__TAURI__.core.invoke('verify_user_consent'); }
+      catch { status = 'not_available'; }
+      if (status === 'denied') { backupNotice('已取消验证'); return; }
+      if (status === 'not_available') {
+        const ok = await confirmBox(
+          '这台电脑没有启用 Windows Hello / Touch ID。仍要继续把密码写入备份文件吗？',
+          '本机验证不可用',
+          '继续导出'
+        );
+        if (!ok) { backupNotice('已取消导出'); return; }
+        await window.__TAURI__.core.invoke('pw_confirm_insecure');
+      }
+    }
     const path = await window.__TAURI__.core.invoke('export_backup', {
       includePasswords: includePasswords === true,
     });

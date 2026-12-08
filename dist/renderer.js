@@ -96,8 +96,10 @@ function updateNavButtons() {
   const h = a ? navEntry(a.id) : null;
   // 还没有本地记录时，用当前 url 作为栈底（例如新打开的标签）
   if (h && !h.stack.length && a && a.url) { h.stack = [a.url]; h.idx = 0; }
-  $('#btn-back').disabled = !(h && h.idx > 0);
-  $('#btn-fwd').disabled = !(h && h.idx < h.stack.length - 1);
+  // 本地只记录 chrome 主动发起的导航；页面内链接跳转由 WebView2 自己维护历史，
+  // 因此按钮始终可点，避免误把可返回的页面禁用。
+  $('#btn-back').disabled = false;
+  $('#btn-fwd').disabled = false;
 }
 
 function hostOf(url) {

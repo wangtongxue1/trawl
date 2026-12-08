@@ -614,11 +614,21 @@ function renderHistoryRows(items) {
       box.appendChild(head);
       lastGroup = g;
     }
+    const extra = document.createElement('button');
+    extra.className = 'btn-ghost';
+    extra.textContent = '删除';
+    extra.title = '删除这条历史记录';
+    extra.onclick = async (ev) => {
+      ev.stopPropagation();
+      try { await invoke('remove_history_entry', { url: h.url }); }
+      catch (err) { toast('删除失败，请重试'); return; }
+      renderHistoryRows(items);
+    };
     box.appendChild(row(h.title || '(无标题)', h.url, async () => {
       try { await invoke('navigate', { input: h.url }); }
       catch (err) { toast('打开失败，请重试'); return; }
       closeOverlay();
-    }));
+    }, extra));
   }
 }
 

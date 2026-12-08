@@ -880,6 +880,8 @@ Section Uninstall
     SetShellVarContext current
     RmDir /r "$APPDATA\${BUNDLEID}"
     RmDir /r "$LOCALAPPDATA\${BUNDLEID}"
+    ; Trawl 实际把历史、设置、书签和密码密文写在 LocalLow\Trawl
+    RmDir /r "$LOCALAPPDATA\Low\Trawl"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL

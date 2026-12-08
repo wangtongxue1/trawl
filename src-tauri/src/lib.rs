@@ -58,6 +58,8 @@ struct Tab {
     title: String,
     pinned: bool,
     folder_id: Option<String>,
+    /// 无痕标签不写历史、不写下载记录，关闭窗口后也不进入会话恢复
+    incognito: bool,
     /// 页面是否正在加载（Started=true / Finished=false）
     loading: bool,
     /// 页面缩放比例
@@ -456,6 +458,8 @@ struct SavedTab {
     pinned: bool,
     #[serde(default)]
     folder_id: Option<String>,
+    #[serde(default)]
+    incognito: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -487,6 +491,8 @@ struct SavedWorkspace {
 
 struct AppState {
     tabs: Mutex<Vec<Tab>>,
+    /// 无痕窗口里的标签 id；只在当前进程内有效，不写入会话
+    incognito_tabs: Mutex<std::collections::HashSet<String>>,
     workspaces: Mutex<Vec<Workspace>>,
     active_tab: Mutex<Option<String>>,
     active_workspace: Mutex<String>,
@@ -537,6 +543,7 @@ impl Default for AppState {
     fn default() -> Self {
         AppState {
             tabs: Mutex::new(Vec::new()),
+            incognito_tabs: Mutex::new(std::collections::HashSet::new()),
             workspaces: Mutex::new(Vec::new()),
             active_tab: Mutex::new(None),
             active_workspace: Mutex::new(String::new()),
@@ -830,7 +837,7 @@ fn start_state_worker(app: AppHandle) {
             while rx.try_recv().is_ok() {}
             let state = app.state::<AppState>();
             // 广播给所有 webview：chrome 渲染标签栏，新标签页等内页也要实时跟随设置/数据变化
-            let _ = app.emit("state", payload_of(&state));
+            let _ = app.emit_to(CHROME_LABEL, "state", payload_of(&state));
             drop(state);
 
             // 高频状态变化（跳转、标题变化）节流落盘，异常退出也不丢会话
@@ -1569,7 +1576,10 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
         }
         if let Some((u, ti)) = record {
             let st = app_pl.state::<AppState>();
-            record_history(&st, &u, &ti);
+            let is_incognito = st.incognito_tabs.lock().unwrap_or_else(|e| e.into_inner()).contains(&lid);
+            if !is_incognito {
+                record_history(&st, &u, &ti);
+            }
         }
         if !started {
             // 首次加载完成才允许显示（黑屏闪烁修复）：把 webview 标记为就绪
@@ -1611,6 +1621,16 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     let builder = builder.on_download(move |_wv, event| {
         match event {
             DownloadEvent::Requested { url, destination } => {
+                let caller_label = _wv.label().to_string();
+                let is_incognito = app_dl
+                    .state::<AppState>()
+                    .incognito_tabs
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&caller_label);
+                if is_incognito {
+                    return false;
+                }
                 let dir = effective_download_dir(&app_dl);
                 let destination = destination
                     .file_name()
@@ -1854,6 +1874,18 @@ fn create_tab(
     ws_id: String,
     activate: bool,
 ) -> Result<String, String> {
+    create_tab_with_incognito(app, state, url, ws_id, activate, false)
+}
+
+#[cfg(desktop)]
+fn create_tab_with_incognito(
+    app: &AppHandle,
+    state: &AppState,
+    url: String,
+    ws_id: String,
+    activate: bool,
+    incognito: bool,
+) -> Result<String, String> {
     let id = gen_id("tab");
     let title = if url.starts_with("trawl://settings") {
         "设置".to_string()
@@ -1871,9 +1903,13 @@ fn create_tab(
         title,
         pinned: false,
         folder_id: None,
+        incognito,
         loading: true,
         zoom: 1.0,
     });
+    if incognito {
+        state.incognito_tabs.lock().unwrap_or_else(|e| e.into_inner()).insert(id.clone());
+    }
 
     if activate {
         *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
@@ -4387,7 +4423,7 @@ fn pw_match(host: String) -> Vec<PwEntry> {
         .into_iter()
         .filter(|r| {
             let h = pw_host_of(&r.site);
-            !h.is_empty() && (h == target || h.ends_with(&format!(".{}", target)) || target.ends_with(&format!(".{}", h)))
+            !h.is_empty() && (h == target || target.ends_with(&format!(".{}", h)))
         })
         .map(|r| PwEntry {
             id: r.id,
@@ -4848,14 +4884,17 @@ fn save_state(app: &AppHandle) {
     let active_workspace = { state.active_workspace.lock().unwrap_or_else(|e| e.into_inner()).clone() };
     let tabs: Vec<SavedTab> = {
         let guard = state.tabs.lock().unwrap_or_else(|e| e.into_inner());
+        let incognito = state.incognito_tabs.lock().unwrap_or_else(|e| e.into_inner()).clone();
         guard
             .iter()
+            .filter(|t| !incognito.contains(&t.id))
             .map(|t| SavedTab {
                 url: t.url.clone(),
                 workspace_id: t.workspace_id.clone(),
                 title: t.title.clone(),
                 pinned: t.pinned,
                 folder_id: t.folder_id.clone(),
+                incognito: t.incognito,
             })
             .collect()
     };
@@ -5034,6 +5073,7 @@ fn restore_state(app: &AppHandle) {
     } else {
         saved.workspaces[0].id.clone()
     };
+    state.incognito_tabs.lock().unwrap_or_else(|e| e.into_inner()).clear();
 
     // 启动行为：设置里选了「打开新标签页」时，不恢复上次会话，
     // 只在当前分组开一张空白新标签页（分组本身仍然保留）。
@@ -7492,6 +7532,14 @@ fn desktop_run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn password_site_match_is_parent_to_subdomain_only() {
+        assert!(site_matches("example.com", "example.com"));
+        assert!(site_matches("example.com", "mail.example.com"));
+        assert!(!site_matches("mail.example.com", "example.com"));
+        assert!(!site_matches("evil-example.com", "example.com"));
+    }
 
     fn engine(name: &str, tpl: &str) -> SearchEngine {
         SearchEngine { name: name.into(), template: tpl.into() }

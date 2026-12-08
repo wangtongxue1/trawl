@@ -1344,54 +1344,53 @@ listen('find-result-forward', (ev) => {
   invoke('show_find_result', { result: ev.payload || {} }).catch(() => {});
 });
 
-/* ---- 自绘询问框（替代原生 confirm/prompt，避免 WebView2 假死） ---- */
-let askResolve = null;
+/* ---- 自绘询问框：统一由 DialogHost 提供栈、焦点陷阱与 Promise 结束语义 ---- */
 function askBox(opts) {
   const o = Object.assign({ title: '确认', msg: '', okText: '确定', input: false, value: '' }, opts || {});
-  const mask = $('#ask-mask');
-  if (!mask) return Promise.resolve(o.input ? null : false);
-  $('#ask-title').textContent = o.title;
-  $('#ask-msg').textContent = o.msg || '';
-  $('#ask-msg').style.display = o.msg ? '' : 'none';
-  const input = $('#ask-input');
-  input.classList.toggle('hidden', !o.input);
-  input.value = o.value || '';
-  $('#ask-ok').textContent = o.okText || '确定';
-  mask.classList.remove('hidden');
-  const done = (v) => {
-    mask.classList.add('hidden');
-    document.removeEventListener('keydown', onKey, true);
-    const r = askResolve; askResolve = null;
-    if (r) r(v);
-  };
-  // capture 阶段拦截：Esc 关对话框而不是关浮层/取消编辑，Enter 提交而不是导航
-  const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(o.input ? null : false); }
-    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(o.input ? input.value : true); }
-  };
-  document.addEventListener('keydown', onKey, true);
-  $('#ask-ok').onclick = () => done(o.input ? input.value : true);
-  $('#ask-cancel').onclick = () => done(o.input ? null : false);
-  mask.onclick = (e) => { if (e.target === mask) done(o.input ? null : false); };
-  setTimeout(() => {
-    const t = o.input ? input : $('#ask-ok');
-    t.focus();
-    if (o.input) input.select();
-  }, 0);
-  return new Promise((resolve) => { askResolve = resolve; });
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(o.input ? null : false);
+  return api.open({
+    title: o.title,
+    message: o.msg,
+    okText: o.okText,
+    input: o.input,
+    value: o.value,
+    okValue: o.input ? null : true,
+    cancelValue: o.input ? null : false,
+  });
 }
 const confirmBox = (msg, title, okText) => askBox({ title: title || '确认', msg, okText: okText || '确定' });
 const promptBox = (title, value, msg) => askBox({ title, msg: msg || '', input: true, value: value || '', okText: '确定' });
 
 /* ---- 关闭确认插件 ---- */
 const cgMask = $('#close-guard');
+let closeGuardResolve = null;
 listen('close-guard', (ev) => {
   const n = Number(ev.payload) || 0;
   $('#cg-desc').textContent = `当前工作区还有 ${n} 个标签页，关闭窗口会一起关掉。`;
   cgMask.classList.remove('hidden');
+  closeGuardResolve = window.DialogHost.open({
+    rootId: 'close-guard',
+    dialogId: 'close-guard-dialog',
+    titleId: 'close-guard-title',
+    messageId: 'cg-desc',
+    inputId: 'close-guard-input',
+    okId: 'cg-ok',
+    cancelId: 'cg-cancel',
+    title: '要全部关闭吗？',
+    message: `当前工作区还有 ${n} 个标签页，关闭窗口会一起关掉。`,
+    okText: '全部关闭',
+    cancelText: '继续浏览',
+    input: false,
+    okValue: true,
+    cancelValue: false,
+    focus: 'cancel',
+  });
+  closeGuardResolve.then((confirmed) => {
+    closeGuardResolve = null;
+    if (confirmed) invoke('force_close_app').catch(() => {});
+  });
 });
-$('#cg-cancel').onclick = () => cgMask.classList.add('hidden');
-$('#cg-ok').onclick = () => { cgMask.classList.add('hidden'); invoke('force_close_app').catch(() => {}); };
 
 /* ---- 更新提示：启动检测到新版本时右上角滑入（Edge 式） ---- */
 const ubBanner = $('#update-banner');

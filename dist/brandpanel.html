@@ -158,6 +158,7 @@ svg { display: none; }
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
+<script src="dialog-host.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -196,9 +197,10 @@ svg { display: none; }
 </div>
 
 <div class="mask hidden" id="mask">
-  <div class="dialog" role="dialog" aria-modal="true">
+  <div class="dialog" id="dialog" role="dialog" aria-modal="true">
     <div class="dt" id="dlg-title"></div>
     <div class="dd" id="dlg-desc"></div>
+    <input id="dlg-input" class="hidden" type="text" autocomplete="off" />
     <div class="da">
       <button id="dlg-cancel">取消</button>
       <button id="dlg-ok" class="danger">确定</button>
@@ -306,27 +308,28 @@ $('#ws-name').addEventListener('blur', async () => {
   }
 });
 
-/* 面板内确认框（替代原生 confirm，避免 WebView2 被阻塞假死） */
-let dlgResolve = null;
+/* 面板内确认框：统一 DialogHost */
 function askConfirm(opts) {
-  const o = Object.assign({ title: '确认操作', desc: '', ok: '确定', danger: true }, opts || {});
-  $('#dlg-title').textContent = o.title;
-  $('#dlg-desc').textContent = o.desc;
-  const ok = $('#dlg-ok');
-  ok.textContent = o.ok;
-  ok.className = o.danger ? 'danger' : 'primary';
-  const mask = $('#mask');
-  mask.classList.remove('hidden');
-  return new Promise((resolve) => { dlgResolve = resolve; });
+  const o = typeof opts === 'string' ? { desc: opts } : Object.assign({ title: '确认操作', desc: '', ok: '确定', danger: true }, opts || {});
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(false);
+  return api.open({
+    rootId: 'mask',
+    dialogId: 'dialog',
+    titleId: 'dlg-title',
+    messageId: 'dlg-desc',
+    inputId: 'dlg-input',
+    okId: 'dlg-ok',
+    cancelId: 'dlg-cancel',
+    title: o.title,
+    message: o.desc,
+    okText: o.ok,
+    okValue: true,
+    cancelValue: false,
+    danger: !!o.danger,
+    focus: 'cancel',
+  });
 }
-function answerConfirm(v) {
-  $('#mask').classList.add('hidden');
-  const r = dlgResolve; dlgResolve = null;
-  if (r) r(v);
-}
-$('#dlg-ok').onclick = () => answerConfirm(true);
-$('#dlg-cancel').onclick = () => answerConfirm(false);
-$('#mask').onclick = (e) => { if (e.target === $('#mask')) answerConfirm(false); };
 
 function currentName() {
   const cur = st && st.workspaces.find(w => w.id === st.activeWorkspace);
@@ -402,7 +405,7 @@ document.querySelectorAll('.act').forEach(btn => {
 $('#add-ws').onclick = async () => { await invoke('new_workspace').catch(() => {}); close(); };
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
-  if (!$('#mask').classList.contains('hidden')) { answerConfirm(false); return; }
+  if (window.DialogHost && window.DialogHost.depth > 0) return;
   close();
 });
 boot();

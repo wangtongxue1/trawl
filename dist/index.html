@@ -192,9 +192,10 @@
 
   <!-- 关闭确认插件：标签数达到阈值时弹出的整窗遮罩 -->
   <div id="close-guard" class="hidden">
-    <div class="cg-dialog" role="dialog" aria-modal="true">
-      <div class="cg-title">要全部关闭吗？</div>
+    <div class="cg-dialog" id="close-guard-dialog" role="dialog" aria-modal="true" aria-labelledby="close-guard-title">
+      <div class="cg-title" id="close-guard-title">要全部关闭吗？</div>
       <div class="cg-desc" id="cg-desc"></div>
+      <input id="close-guard-input" class="hidden" type="text" autocomplete="off" />
       <div class="cg-actions">
         <button id="cg-cancel">继续浏览</button>
         <button id="cg-ok" class="danger">全部关闭</button>
@@ -230,6 +231,7 @@
     </div>
   </div>
 
+  <script src="dialog-host.js"></script>
   <script src="renderer.js?v=0.7.30"></script>
   <script>
 /* macOS 快捷键文案替换：只改显示文本，不影响 renderer.js 里的修饰键判断。

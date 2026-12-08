@@ -454,6 +454,7 @@ kbd {
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
+<script src="dialog-host.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -616,9 +617,9 @@ kbd {
       </div>
 
       <!-- 删除浏览数据弹窗（Edge 式） -->
-      <div id="cbd-mask" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:1000;"></div>
-      <div id="cbd-dialog" style="display:none; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:520px; max-width:92vw; background:var(--panel); border:1px solid var(--border); border-radius:16px; box-shadow:var(--shadow); z-index:1001; overflow:hidden;">
-        <div style="padding:20px 24px 0; font-size:19px; font-weight:600;">删除浏览数据</div>
+      <div id="cbd-mask" class="hidden" style="position:fixed; inset:0; background:rgba(0,0,0,.35); z-index:1000; display:flex; align-items:center; justify-content:center;">
+      <div id="cbd-dialog" role="dialog" aria-modal="true" aria-labelledby="cbd-title" style="position:relative; width:520px; max-width:92vw; background:var(--panel); border:1px solid var(--border); border-radius:16px; box-shadow:var(--shadow); overflow:hidden;">
+        <div id="cbd-title" style="padding:20px 24px 0; font-size:19px; font-weight:600;">删除浏览数据</div>
         <div style="padding:14px 24px 0; font-size:13px; color:var(--text-2);">立即删除</div>
         <div id="cbd-chips" style="display:flex; gap:8px; flex-wrap:wrap; padding:10px 24px 0;">
           <button class="cbd-chip" data-hours="1">过去 1 小时</button>
@@ -636,6 +637,7 @@ kbd {
         <div style="display:flex; justify-content:flex-end; gap:10px; padding:18px 24px 20px;">
           <button class="btn-ghost" id="cbd-cancel" style="padding:8px 18px;">取消</button>
           <button class="btn-primary" id="cbd-ok" style="padding:8px 18px;">删除数据</button>
+          <input id="cbd-input" class="hidden" type="text" autocomplete="off" />
         </div>
       </div>
     </section>
@@ -1042,39 +1044,20 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove('show'), 2200);
 }
 
-/* ---- 自绘确认/输入框：替代原生 confirm/prompt（P1-4） ---- */
-let askResolve = null;
+/* ---- 自绘确认/输入框：统一 DialogHost ---- */
 function askBox(opts) {
   const o = Object.assign({ title: '确认', msg: '', okText: '确定', input: false, value: '' }, opts || {});
-  const mask = document.getElementById('ask-mask');
-  document.getElementById('ask-title').textContent = o.title;
-  document.getElementById('ask-msg').textContent = o.msg || '';
-  document.getElementById('ask-msg').style.display = o.msg ? '' : 'none';
-  const input = document.getElementById('ask-input');
-  input.classList.toggle('hidden', !o.input);
-  input.value = o.value || '';
-  document.getElementById('ask-ok').textContent = o.okText || '确定';
-  mask.classList.remove('hidden');
-  const done = (v) => {
-    mask.classList.add('hidden');
-    document.removeEventListener('keydown', onKey, true);
-    const r = askResolve; askResolve = null;
-    if (r) r(v);
-  };
-  const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); done(o.input ? null : false); }
-    else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); done(o.input ? input.value : true); }
-  };
-  document.addEventListener('keydown', onKey, true);
-  document.getElementById('ask-ok').onclick = () => done(o.input ? input.value : true);
-  document.getElementById('ask-cancel').onclick = () => done(o.input ? null : false);
-  mask.onclick = (e) => { if (e.target === mask) done(o.input ? null : false); };
-  setTimeout(() => {
-    const t = o.input ? input : document.getElementById('ask-ok');
-    t.focus();
-    if (o.input) input.select();
-  }, 0);
-  return new Promise((resolve) => { askResolve = resolve; });
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(o.input ? null : false);
+  return api.open({
+    title: o.title,
+    message: o.msg,
+    okText: o.okText,
+    input: o.input,
+    value: o.value,
+    okValue: o.input ? null : true,
+    cancelValue: o.input ? null : false,
+  });
 }
 const confirmBox = (msg, title, okText) => askBox({ title: title || '确认', msg, okText: okText || '确定' });
 const promptBox = (title, value, msg) => askBox({ title, msg: msg || '', input: true, value: value || '', okText: '确定' });
@@ -1547,19 +1530,69 @@ let cbdHours = 24;
 const cbdMask = document.getElementById('cbd-mask');
 const cbdDialog = document.getElementById('cbd-dialog');
 const cbdResult = document.getElementById('cbd-result');
+let cbdResolve = null;
 const cbdOpen = () => {
   cbdHours = 24;
   document.querySelectorAll('.cbd-chip').forEach(c => c.classList.toggle('sel', c.dataset.hours === '24'));
   cbdResult.style.display = 'none';
-  cbdMask.style.display = 'block';
+  cbdMask.classList.remove('hidden');
+  cbdMask.style.display = 'flex';
   cbdDialog.style.display = 'block';
+  cbdResolve = window.DialogHost.open({
+    rootId: 'cbd-mask',
+    dialogId: 'cbd-dialog',
+    titleId: 'cbd-title',
+    messageId: 'cbd-result',
+    inputId: 'cbd-input',
+    okId: 'cbd-ok',
+    cancelId: 'cbd-cancel',
+    title: '删除浏览数据',
+    message: '',
+    okText: '删除数据',
+    cancelText: '取消',
+    input: false,
+    okValue: true,
+    cancelValue: false,
+    propagateEnter: true,
+  });
+  const ok = document.getElementById('cbd-ok');
+  if (ok) { delete ok.dataset.busy; ok.disabled = false; }
+  cbdResolve.then((confirmed) => {
+    cbdResolve = null;
+    if (!confirmed) return;
+    (async () => {
+      try {
+        const hours = Number(cbdHours) || 0;
+        await window.__TAURI__.core.invoke('clear_browsing_data', {
+          hours,
+          history: document.getElementById('cbd-history').checked,
+          cookies: document.getElementById('cbd-cookies').checked,
+          cache: document.getElementById('cbd-cache').checked,
+          downloads: document.getElementById('cbd-downloads').checked,
+        });
+        cbdResult.style.display = '';
+        cbdResult.textContent = '已清除所选范围内的数据';
+      } catch (err) {
+        cbdResult.style.display = '';
+        cbdResult.textContent = '清除失败：' + String(err);
+      } finally {
+        if (ok) { delete ok.dataset.busy; ok.disabled = false; }
+      }
+    })();
+  });
+  if (ok) ok.onclick = () => {
+    if (ok.dataset.busy === '1') return;
+    ok.dataset.busy = '1';
+    ok.disabled = true;
+    window.DialogHost.closeCurrent(true);
+  };
   // 预估：显示当前历史条数，帮助确认范围
   window.__TAURI__.core.invoke('get_initial_history_count').then(n => {
     const em = document.getElementById('cbd-history-count');
     if (em) em.textContent = '共 ' + n + ' 条记录';
   }).catch(() => {});
 };
-const cbdClose = () => { cbdMask.style.display = 'none'; cbdDialog.style.display = 'none'; };
+const cbdClose = () => { window.DialogHost.closeCurrent(false); };
 document.getElementById('btn-clear-data').onclick = cbdOpen;
 
 // ---- 备份与恢复（export_backup / import_backup） ----

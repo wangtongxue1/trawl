@@ -122,6 +122,7 @@ svg { display: none; }
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
+<script src="dialog-host.js"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg">
@@ -161,6 +162,7 @@ svg { display: none; }
   <div id="cf-dialog" role="dialog" aria-modal="true" aria-labelledby="cf-title">
     <div id="cf-title">确认</div>
     <div id="cf-msg"></div>
+    <input id="cf-input" class="hidden" type="text" autocomplete="off" />
     <div id="cf-btns">
       <button id="cf-cancel" type="button">取消</button>
       <button id="cf-ok" type="button">确定</button>
@@ -196,32 +198,25 @@ function toast(msg) {
   toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
 }
 
-/* 自绘确认框（替代原生 confirm，返回 Promise<boolean>） */
-let cfResolve = null;
-function cfDone(v) {
-  document.getElementById('cf-mask').classList.add('hidden');
-  document.removeEventListener('keydown', cfKey, true);
-  const r = cfResolve; cfResolve = null;
-  if (r) r(v);
-}
-function cfKey(e) {
-  if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cfDone(false); }
-  else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); cfDone(true); }
-}
+/* 自绘确认框：统一 DialogHost */
 function confirmBox(title, msg, okText) {
-  return new Promise((resolve) => {
-    document.getElementById('cf-title').textContent = title || '确认';
-    document.getElementById('cf-msg').textContent = msg || '';
-    document.getElementById('cf-ok').textContent = okText || '确定';
-    document.getElementById('cf-mask').classList.remove('hidden');
-    document.addEventListener('keydown', cfKey, true);
-    cfResolve = resolve;
-    document.getElementById('cf-ok').focus();
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(false);
+  return api.open({
+    rootId: 'cf-mask',
+    dialogId: 'cf-dialog',
+    titleId: 'cf-title',
+    messageId: 'cf-msg',
+    inputId: 'cf-input',
+    okId: 'cf-ok',
+    cancelId: 'cf-cancel',
+    title: title || '确认',
+    message: msg || '',
+    okText: okText || '确定',
+    okValue: true,
+    cancelValue: false,
   });
 }
-document.getElementById('cf-ok').onclick = () => cfDone(true);
-document.getElementById('cf-cancel').onclick = () => cfDone(false);
-document.getElementById('cf-mask').onclick = (e) => { if (e.target === document.getElementById('cf-mask')) cfDone(false); };
 
 async function copyText(text) {
   try {

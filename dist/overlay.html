@@ -364,8 +364,21 @@ button, input { font-family: inherit; }
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
+<script src="dialog-host.js"></script>
 </head>
 <body>
+
+<div id="ask-overlay-mask" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999">
+  <div id="ask-overlay-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-overlay-title" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:12px;padding:18px 20px;min-width:280px;max-width:320px;font-size:13px;line-height:1.6;box-shadow:0 12px 40px rgba(0,0,0,.35)">
+    <div id="ask-overlay-title" style="margin-bottom:10px;font-weight:600">确认</div>
+    <div id="ask-overlay-msg"></div>
+    <input id="ask-overlay-input" class="hidden" type="text" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #374151;background:#111827;color:#e5e7eb;font-size:13px;outline:none">
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+      <button id="ask-overlay-cancel" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid #374151;background:transparent;color:#e5e7eb;cursor:pointer">取消</button>
+      <button id="ask-overlay-ok" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid #374151;background:var(--accent-deep, #0b8f66);color:#fff;cursor:pointer">确定</button>
+    </div>
+  </div>
+</div>
 
 <div id="findbar" class="hidden">
   <input id="find-input" type="text" placeholder="在页面中查找…（Enter 下一处）">
@@ -432,69 +445,47 @@ function showBmMenu(x, y, items) {
 
 // 自绘输入框弹窗（替代原生 window.prompt），返回 Promise<string|null>
 function askPrompt(title, defaultValue) {
-  return new Promise(function (resolve) {
-    var old = document.getElementById('ask-prompt-mask');
-    if (old) old.remove();
-    var done = false;
-    function fin(v) { if (done) return; done = true; var w = document.getElementById('ask-prompt-mask'); if (w) w.remove(); resolve(v); }
-    var wrap = document.createElement('div');
-    wrap.id = 'ask-prompt-mask';
-    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999';
-    var box = document.createElement('div');
-    box.style.cssText = 'background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:12px;padding:18px 20px;min-width:280px;font-size:13px;box-shadow:0 12px 40px rgba(0,0,0,.35)';
-    var t = document.createElement('div'); t.textContent = title; t.style.cssText = 'margin-bottom:10px';
-    var inp = document.createElement('input');
-    inp.type = 'text'; inp.value = defaultValue || '';
-    inp.style.cssText = 'width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #374151;background:#111827;color:#e5e7eb;font-size:13px;outline:none';
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px';
-    function mk(label, primary) {
-      var b = document.createElement('button');
-      b.textContent = label;
-      b.style.cssText = 'padding:6px 14px;border-radius:8px;border:1px solid #374151;background:' + (primary ? 'var(--accent-deep, #0b8f66)' : 'transparent') + ';color:' + (primary ? '#fff' : '#e5e7eb') + ';cursor:pointer;font-size:13px';
-      b.onclick = function () { fin(primary ? inp.value.trim() : null); };
-      return b;
-    }
-    bar.appendChild(mk('取消', false)); bar.appendChild(mk('确定', true));
-    box.append(t, inp, bar); wrap.appendChild(box); document.body.appendChild(wrap);
-    inp.focus(); inp.select();
-    inp.onkeydown = function (e) { if (e.key === 'Enter') fin(inp.value.trim()); if (e.key === 'Escape') { e.stopPropagation(); fin(null); } };
-    wrap.onclick = function (e) { if (e.target === wrap) fin(null); };
-  });
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(null);
+  return api.open({
+    rootId: 'ask-overlay-mask',
+    dialogId: 'ask-overlay-dialog',
+    titleId: 'ask-overlay-title',
+    messageId: 'ask-overlay-msg',
+    inputId: 'ask-overlay-input',
+    okId: 'ask-overlay-ok',
+    cancelId: 'ask-overlay-cancel',
+    title: title || '输入',
+    message: '',
+    okText: '确定',
+    cancelText: '取消',
+    input: true,
+    value: defaultValue || '',
+    okValue: null,
+    cancelValue: null,
+  }).then((value) => value === null ? null : String(value).trim());
 }
 
 // 自绘确认弹窗（替代原生 window.confirm），返回 Promise<boolean>
 function askConfirm(msg) {
-  return new Promise(function (resolve) {
-    var old = document.getElementById('ask-confirm-mask');
-    if (old) old.remove();
-    var done = false;
-    function fin(v) { if (done) return; done = true; var w = document.getElementById('ask-confirm-mask'); if (w) w.remove(); resolve(v); }
-    var wrap = document.createElement('div');
-    wrap.id = 'ask-confirm-mask';
-    wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999';
-    var box = document.createElement('div');
-    box.style.cssText = 'background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:12px;padding:18px 20px;max-width:320px;font-size:13px;line-height:1.6;box-shadow:0 12px 40px rgba(0,0,0,.35)';
-    var p = document.createElement('div');
-    p.textContent = msg;
-    var bar = document.createElement('div');
-    bar.style.cssText = 'display:flex;justify-content:flex-end;gap:8px;margin-top:14px';
-    function mk(label, primary) {
-      var b = document.createElement('button');
-      b.textContent = label;
-      b.style.cssText = 'padding:6px 14px;border-radius:8px;border:1px solid #374151;background:' + (primary ? 'var(--accent-deep, #0b8f66)' : 'transparent') + ';color:' + (primary ? '#fff' : '#e5e7eb') + ';cursor:pointer;font-size:13px';
-      b.onclick = function () { fin(primary); };
-      return b;
-    }
-    var cancelBtn = mk('取消', false);
-    bar.appendChild(cancelBtn);
-    bar.appendChild(mk('确定', true));
-    box.appendChild(p); box.appendChild(bar); wrap.appendChild(box);
-    wrap.addEventListener('click', function (e) { if (e.target === wrap) fin(false); });
-    wrap.tabIndex = -1;
-    document.body.appendChild(wrap);
-    cancelBtn.focus();
-    wrap.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); fin(false); } });
+  const api = window.DialogHost;
+  if (!api) return Promise.resolve(false);
+  return api.open({
+    rootId: 'ask-overlay-mask',
+    dialogId: 'ask-overlay-dialog',
+    titleId: 'ask-overlay-title',
+    messageId: 'ask-overlay-msg',
+    inputId: 'ask-overlay-input',
+    okId: 'ask-overlay-ok',
+    cancelId: 'ask-overlay-cancel',
+    title: '确认',
+    message: msg || '',
+    okText: '确定',
+    cancelText: '取消',
+    input: false,
+    okValue: true,
+    cancelValue: false,
+    focus: 'cancel',
   });
 }
 
@@ -525,8 +516,8 @@ $('#panel-close').onclick = closeOverlay;
 $('#find-close').onclick = closeOverlay;
 
 document.addEventListener('keydown', (e) => {
-  // 确认框/输入框打开时 Esc 只关对话框（其自身监听处理），不关整个浮层
-  if (document.getElementById('ask-confirm-mask') || document.getElementById('ask-prompt-mask')) {
+  // 确认框/输入框打开时 Esc 只关对话框（DialogHost 捕获阶段处理），不关整个浮层
+  if (window.DialogHost && window.DialogHost.depth > 0) {
     if (e.key === 'Escape') e.preventDefault();
     return;
   }

@@ -207,6 +207,7 @@ kbd {
 </style>
 <link rel="stylesheet" href="theme.css">
 <script src="skin.js"></script>
+<script src="dialog-host.js"></script>
 </head>
 <body>
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg">
@@ -274,7 +275,7 @@ kbd {
 
 <!-- 自绘对话框 -->
 <div class="mask hidden" id="mask">
-  <div class="dialog" role="dialog" aria-modal="true">
+  <div class="dialog" id="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
     <h3 id="dlg-title">标题</h3>
     <p id="dlg-desc"></p>
     <input type="text" id="dlg-input" style="display:none">
@@ -431,44 +432,39 @@ function updateHint() {
     '已启用 ' + on + ' / ' + LIST.length + ' 个扩展程序，开关即时生效。';
 }
 
-/* ---------- 对话框 ---------- */
-let dlgOk = null;
+/* ---------- 对话框：统一 DialogHost，Promise 结束语义由管理器保证 ---------- */
 function openDialog({ title, desc, input, body, okText = '确定', danger = false, onOk, hideCancel = false }) {
-  const mask = document.getElementById('mask');
-  document.getElementById('dlg-title').textContent = title || '';
-  const d = document.getElementById('dlg-desc');
-  d.textContent = desc || '';
-  d.style.display = desc ? '' : 'none';
-  const inp = document.getElementById('dlg-input');
-  inp.style.display = input ? '' : 'none';
-  inp.value = (input && input.value) || '';
-  inp.placeholder = (input && input.placeholder) || '';
-  const b = document.getElementById('dlg-body');
-  b.innerHTML = '';
-  if (body) b.appendChild(body);
-  const ok = document.getElementById('dlg-ok');
-  ok.textContent = okText;
-  ok.classList.toggle('danger', !!danger);
-  const cancel = document.getElementById('dlg-cancel');
-  cancel.style.display = hideCancel ? 'none' : '';
-  mask.classList.remove('hidden');
-  if (input) setTimeout(() => inp.focus(), 30);
-  dlgOk = () => {
-    const v = inp.style.display === 'none' ? undefined : inp.value.trim();
-    mask.classList.add('hidden');
-    dlgOk = null;
-    if (onOk) onOk(v);
-  };
-  ok.onclick = () => dlgOk && dlgOk();
-  cancel.onclick = () => { mask.classList.add('hidden'); dlgOk = null; };
-  if (input) inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); ok.click(); } };
-}
-document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !document.getElementById('mask').classList.contains('hidden')) {
-    document.getElementById('mask').classList.add('hidden');
-    dlgOk = null;
+  const api = window.DialogHost;
+  if (body) {
+    const host = document.getElementById('dlg-body');
+    if (host) { host.innerHTML = ''; host.appendChild(body); }
   }
-});
+  if (!api) { if (onOk) onOk(input ? '' : undefined); return Promise.resolve(undefined); }
+  const promise = api.open({
+    rootId: 'mask',
+    dialogId: 'dialog',
+    titleId: 'dlg-title',
+    messageId: 'dlg-desc',
+    inputId: 'dlg-input',
+    okId: 'dlg-ok',
+    cancelId: 'dlg-cancel',
+    title: title || '',
+    message: desc || '',
+    okText,
+    danger,
+    input: !!input,
+    value: (input && input.value) || '',
+    placeholder: (input && input.placeholder) || '',
+    hideCancel,
+    okValue: input ? '' : true,
+    cancelValue: false,
+    focus: hideCancel ? 'ok' : (input ? 'input' : 'cancel'),
+  });
+  return promise.then((value) => {
+    if (value !== false && onOk) onOk(value);
+    return value;
+  });
+}
 
 function toast(msg) {
   const t = document.getElementById('toast');

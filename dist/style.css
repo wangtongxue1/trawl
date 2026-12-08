@@ -438,6 +438,10 @@ button { font-family: inherit; }
   overflow: hidden;
 }
 #bookmarkbar.hidden { display: none; }
+
+:root[data-immersive="1"] #chrome {
+  display: none;
+}
 .bm-item {
   display: flex; align-items: center; gap: 5px;
   height: 24px;

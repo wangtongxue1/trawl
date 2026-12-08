@@ -3101,11 +3101,13 @@ fn find_in_page(app: AppHandle, text: String, backwards: Option<bool>) {
     let changed = *query != text;
     *query = text.to_string();
     drop(query);
-    if changed || !backwards.unwrap_or(false) {
+    if changed {
         let init_js = format!("window.dispatchEvent(new CustomEvent('trawl-find',{{detail:{{text:{}}}}}));", escaped);
         let _ = wv.eval(&init_js);
-    } else {
+    } else if backwards.unwrap_or(false) {
         let _ = wv.eval("window.dispatchEvent(new CustomEvent('trawl-find-prev',{}));");
+    } else {
+        let _ = wv.eval("window.dispatchEvent(new CustomEvent('trawl-find-next',{}));");
     }
 }
 

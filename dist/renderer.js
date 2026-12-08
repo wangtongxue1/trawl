@@ -1497,13 +1497,19 @@ function toggleFullscreen() {
   show();
   setTimeout(() => {
     const next = !isFullscreen;
+    document.documentElement.dataset.immersive = next ? '1' : '0';
+    if (next) {
+      chromeEl.style.display = 'none';
+    } else {
+      chromeEl.style.display = '';
+    }
+    reportLayout();
     // Tauri 2.12 的 set_fullscreen 命令参数名是 value（不是 fullscreen）
     invoke('plugin:window|set_fullscreen', { value: next })
       .catch(() => {})
       .finally(() => {
         isFullscreen = next;
-        // 全屏后窗口尺寸变了，重新上报内容区布局（内部有防重复）
-        reportLayout();
+        requestAnimationFrame(() => reportLayout());
         requestAnimationFrame(() => requestAnimationFrame(() => {
           hide();
           fsSwitching = false;

@@ -562,6 +562,13 @@ kbd {
             <button class="btn-ghost" id="btn-import-backup">导入备份</button>
           </div>
         </div>
+        <div class="row">
+          <div class="info"><div class="t">主流格式导入导出</div><div class="d">书签可导出为 Chrome / Edge 通用 HTML；密码可导出为 Chrome / Edge 通用 CSV（需本机验证）。</div></div>
+          <div style="display:flex; gap:8px; flex-shrink:0">
+            <button class="btn-ghost" id="btn-export-bookmarks-html">导出书签 HTML</button>
+            <button class="btn-ghost" id="btn-export-passwords-csv">导出密码 CSV</button>
+          </div>
+        </div>
         <div class="tip" id="backup-status" style="margin-top:0; min-height:1em"></div>
         <div class="row">
           <div class="info"><div class="t">下载记录</div><div class="d">只清空列表，不会删除已经下载到硬盘的文件。</div></div>
@@ -571,6 +578,27 @@ kbd {
           <div class="info"><div class="t">登录与 Cookie</div><div class="d">账号与 Cookie 保存在本机 WebView2 数据目录，关闭浏览器后仍会保留，不经过任何服务器。</div></div>
           <button class="btn-ghost" id="btn-open-data">打开目录</button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-title">站点权限（本地配置）</div>
+        <div class="tip" style="margin-top:0">这里是 Trawl 自己的逐站偏好记录；当前版本不会接管 WebView2 内核的系统权限弹窗，因此不等同于 Chrome 的权限中心。</div>
+        <div class="add-form">
+          <input type="text" id="perm-host" placeholder="站点域名，例如 example.com">
+          <select id="perm-feature">
+            <option value="notifications">通知</option>
+            <option value="popups">弹窗</option>
+            <option value="location">位置</option>
+            <option value="camera">摄像头</option>
+            <option value="microphone">麦克风</option>
+          </select>
+          <select id="perm-decision">
+            <option value="ask">每次询问</option>
+            <option value="allow">允许</option>
+            <option value="block">阻止</option>
+          </select>
+          <button class="btn-ghost" id="perm-add">保存规则</button>
+        </div>
+        <div id="perm-list" style="margin-top:10px"></div>
       </div>
       <div class="card">
         <div class="card-title">数据安全与隐私说明</div>
@@ -1061,6 +1089,7 @@ const DEFAULTS = {
   closeAction: 'tray', updateSkipped: '',
   downloadDir: '',
   passwordVerifyTtl: 300,
+  sitePermissions: {},
 };
 function withDefaults(raw) {
   const s = Object.assign({}, DEFAULTS, raw || {});
@@ -1173,6 +1202,7 @@ async function load() {
   renderShortcuts();
   fillAiEngine();
   renderDownloadDir();
+  renderSitePermissions();
 }
 
 function renderDownloadDir() {
@@ -1182,6 +1212,53 @@ function renderDownloadDir() {
     ? '当前保存到：' + S.downloadDir
     : '文件默认保存到系统「下载」文件夹。';
 }
+
+function renderSitePermissions() {
+  const box = document.getElementById('perm-list');
+  if (!box) return;
+  const rules = S.sitePermissions || {};
+  const hosts = Object.keys(rules).sort();
+  if (!hosts.length) { box.innerHTML = '<div class="empty-line">还没有站点规则</div>'; return; }
+  box.innerHTML = '';
+  for (const host of hosts) {
+    for (const [feature, decision] of Object.entries(rules[host] || {})) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const info = document.createElement('div');
+      info.className = 'info';
+      info.innerHTML = '<div class="t"></div><div class="d"></div>';
+      info.querySelector('.t').textContent = host + ' · ' + feature;
+      info.querySelector('.d').textContent = '当前规则：' + decision;
+      const del = document.createElement('button');
+      del.className = 'btn-ghost';
+      del.textContent = '删除';
+      del.onclick = async () => {
+        delete rules[host][feature];
+        if (!Object.keys(rules[host]).length) delete rules[host];
+        S.sitePermissions = rules;
+        await persist();
+        renderSitePermissions();
+      };
+      row.appendChild(info);
+      row.appendChild(del);
+      box.appendChild(row);
+    }
+  }
+}
+
+document.getElementById('perm-add').onclick = async () => {
+  const host = (document.getElementById('perm-host').value || '').trim().toLowerCase().replace(/^https?:\/\//, '').split('/')[0];
+  const feature = document.getElementById('perm-feature').value;
+  const decision = document.getElementById('perm-decision').value;
+  if (!host || !host.includes('.')) { toast('请输入有效的站点域名'); return; }
+  S.sitePermissions = S.sitePermissions || {};
+  S.sitePermissions[host] = S.sitePermissions[host] || {};
+  S.sitePermissions[host][feature] = decision;
+  await persist();
+  document.getElementById('perm-host').value = '';
+  renderSitePermissions();
+  toast('本地站点规则已保存');
+};
 
 async function persist() {
   try { localStorage.setItem('trawl-theme', resolvedTheme()); localStorage.setItem('trawl-accent', S.accent || 'green'); } catch {}
@@ -1535,6 +1612,41 @@ document.getElementById('btn-export-backup').onclick = async () => {
   } finally {
     btn.disabled = false;
   }
+};
+document.getElementById('btn-export-bookmarks-html').onclick = async () => {
+  const btn = document.getElementById('btn-export-bookmarks-html');
+  btn.disabled = true;
+  try {
+    const path = await window.__TAURI__.core.invoke('export_bookmarks_html');
+    if (!path) { backupNotice('导出书签失败'); return; }
+    const name = String(path).split(/[\\/]/).pop() || String(path);
+    backupNotice('已导出书签：' + name);
+  } catch (e) {
+    report('export_bookmarks_html error: ' + e);
+    backupNotice('导出书签失败');
+  } finally { btn.disabled = false; }
+};
+document.getElementById('btn-export-passwords-csv').onclick = async () => {
+  const btn = document.getElementById('btn-export-passwords-csv');
+  btn.disabled = true;
+  try {
+    let status = 'denied';
+    try { status = await window.__TAURI__.core.invoke('verify_user_consent'); }
+    catch { status = 'not_available'; }
+    if (status === 'denied') { backupNotice('已取消验证'); return; }
+    if (status === 'not_available') {
+      const ok = await confirmBox('这台电脑没有启用 Windows Hello / Touch ID。仍要继续把密码写入 CSV 文件吗？', '本机验证不可用', '继续导出');
+      if (!ok) { backupNotice('已取消导出'); return; }
+      await window.__TAURI__.core.invoke('pw_confirm_insecure');
+    }
+    const path = await window.__TAURI__.core.invoke('export_passwords_csv');
+    if (!path) { backupNotice('导出密码失败'); return; }
+    const name = String(path).split(/[\\/]/).pop() || String(path);
+    backupNotice('已导出密码 CSV：' + name + '（请妥善保管）');
+  } catch (e) {
+    report('export_passwords_csv error: ' + e);
+    backupNotice('导出密码失败：' + String(e && e.message || e));
+  } finally { btn.disabled = false; }
 };
 document.getElementById('btn-import-backup').onclick = async () => {
   if (!(await confirmBox('导入会按网址合并备份数据到本机，不会覆盖其他数据。确定继续吗？', '导入备份'))) return;

@@ -248,6 +248,14 @@ struct Settings {
     /// 密码验证有效期（秒）：0=每次输入密码都要重新验证，60/300/900 等为可复用时间窗。
     #[serde(default = "default_password_verify_ttl")]
     password_verify_ttl: u64,
+    /// 本地站点权限规则：host -> 每个功能 allow/ask/block。
+    /// 当前只做本地配置与 UI，不接管 WebView2 内核弹窗。
+    #[serde(default = "default_site_permissions")]
+    site_permissions: std::collections::HashMap<String, std::collections::HashMap<String, String>>,
+}
+
+fn default_site_permissions() -> std::collections::HashMap<String, std::collections::HashMap<String, String>> {
+    std::collections::HashMap::new()
 }
 
 fn default_close_action() -> String { "tray".into() }
@@ -312,6 +320,7 @@ impl Default for Settings {
             update_skipped: String::new(),
             download_dir: String::new(),
             password_verify_ttl: default_password_verify_ttl(),
+            site_permissions: default_site_permissions(),
         }
     }
 }
@@ -2080,6 +2089,33 @@ const PAGE_BRIDGE: &str = r#"
     try { window.__TAURI_INTERNALS__.invoke('page_pressed'); } catch (e) {}
   }, true);
 
+  // ---- 网页内容右键菜单：只上报最小上下文，由 chrome 侧生成菜单 ----
+  document.addEventListener('contextmenu', function (ev) {
+    try {
+      if (ev.defaultPrevented) return;
+      var target = ev.target;
+      if (!target || target.nodeType !== 1) return;
+      var selection = (window.getSelection && String(window.getSelection())) || '';
+      var link = target.closest ? target.closest('a[href]') : null;
+      var image = target.closest ? target.closest('img[src]') : null;
+      var info = {
+        x: ev.clientX,
+        y: ev.clientY,
+        pageX: ev.pageX,
+        pageY: ev.pageY,
+        selection: selection.slice(0, 500),
+        linkUrl: link ? link.href : '',
+        linkText: link ? (link.innerText || link.textContent || '').trim().slice(0, 120) : '',
+        imageUrl: image ? image.src : '',
+        editable: !!(target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || '')),
+        srcUrl: location.href
+      };
+      if (!info.selection && !info.linkUrl && !info.imageUrl && !info.editable) return;
+      ev.preventDefault();
+      window.__TAURI_INTERNALS__.invoke('page_context_menu', { info: info }).catch(function () {});
+    } catch (e) {}
+  }, true);
+
   // ---- 密码助手（Edge 式）：自动填充 + 询问保存 ----
   // 注入脚本，不受页面 CSP 限制；所有浮层是页面内 DOM，定位天然准确。
   var pwInv = function (cmd, args) {
@@ -2424,6 +2460,18 @@ const PAGE_BRIDGE: &str = r#"
 #[cfg(desktop)]
 fn page_pressed(app: AppHandle) {
     let _ = app.emit_to(CHROME_LABEL, "page-pressed", ());
+}
+
+/// 远程网页右键上报：只把最小上下文转给 UI，不执行任何页面动作。
+#[tauri::command]
+#[cfg(desktop)]
+fn page_context_menu(app: AppHandle, webview: Webview, info: serde_json::Value) {
+    let mut payload = info;
+    let tab_id = webview.label().to_string();
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("tabId".into(), serde_json::json!(tab_id));
+    }
+    let _ = app.emit_to(CHROME_LABEL, "page-context-menu", payload);
 }
 
 /// 页面注入脚本上报的真实 favicon URL（通用：所有 http(s) 站点）
@@ -3706,6 +3754,120 @@ fn translate_via_azure(texts: &[String], to: &str, cred: &TranslateCredentials) 
         .collect();
     if out.iter().all(|s| s.is_empty()) { return Err("译文为空".to_string()); }
     Ok(out)
+}
+
+fn csv_cell(value: &str) -> String {
+    let escaped = value.replace('"', "\"\"");
+    if escaped.contains(',') || escaped.contains('"') || escaped.contains('\n') || escaped.contains('\r') {
+        format!("\"{}\"", escaped)
+    } else {
+        escaped
+    }
+}
+
+/// 导出书签为 Netscape HTML（Chrome/Edge/Firefox 通用格式）
+#[tauri::command]
+#[cfg(desktop)]
+fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
+    let state = app.state::<AppState>();
+    let bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let folders = state.bookmark_folders.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut lines = vec![
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>".to_string(),
+        "<!-- This is an automatically generated file. -->".to_string(),
+        "<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">".to_string(),
+        "<TITLE>Bookmarks</TITLE>".to_string(),
+        "<H1>Bookmarks</H1>".to_string(),
+        "<DL><p>".to_string(),
+    ];
+    let mut group: std::collections::BTreeMap<String, Vec<Bookmark>> = std::collections::BTreeMap::new();
+    for b in bookmarks {
+        group.entry(b.folder.clone()).or_default().push(b);
+    }
+    let mut folder_paths: Vec<String> = folders;
+    for path in group.keys() {
+        if !path.is_empty() && !folder_paths.contains(path) {
+            folder_paths.push(path.clone());
+        }
+    }
+    folder_paths.sort();
+    let mut all_paths: Vec<String> = folder_paths.iter().cloned().chain(group.keys().filter(|p| !p.is_empty()).cloned()).collect();
+    all_paths.sort();
+    all_paths.dedup();
+    let mut opens = 0usize;
+    let mut previous: Vec<String> = Vec::new();
+    for path in all_paths {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        if segs.is_empty() { continue; }
+        let mut common = 0usize;
+        while common < previous.len() && common < segs.len() && previous[common] == segs[common] {
+            common += 1;
+        }
+        while opens > common {
+            lines.push("</DL><p>".into());
+            opens -= 1;
+        }
+        for depth in common..segs.len() {
+            lines.push(format!("<DT><H3>{}</H3>", csv_cell(segs[depth - 1])));
+            lines.push("<DL><p>".into());
+            opens += 1;
+        }
+        if let Some(items) = group.get(&path) {
+            for b in items {
+                lines.push(format!(
+                    "<DT><A HREF=\"{}\">{}</A>",
+                    csv_cell(&b.url),
+                    csv_cell(&b.title)
+                ));
+            }
+        }
+        previous = segs.iter().map(|s| s.to_string()).collect();
+    }
+    while opens > 0 {
+        lines.push("</DL><p>".into());
+        opens -= 1;
+    }
+    if let Some(items) = group.get("") {
+        for b in items {
+            lines.push(format!(
+                "<DT><A HREF=\"{}\">{}</A>",
+                csv_cell(&b.url),
+                csv_cell(&b.title)
+            ));
+        }
+    }
+    lines.push("</DL><p>".into());
+    let dir = app.path().download_dir().map_err(|e| format!("获取下载目录失败: {}", e))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {}", e))?;
+    let path = dir.join(format!("trawl-bookmarks-{}.html", now_ts()));
+    let text = lines.join("\r\n");
+    write_atomic(&path, &text).map_err(|e| format!("写盘失败: {}", e))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// 导出密码为 Chrome 兼容 CSV：name,url,username,password
+#[tauri::command]
+#[cfg(desktop)]
+fn export_passwords_csv(app: AppHandle) -> Result<String, String> {
+    if !pw_recently_verified(&app) {
+        return Err("需要重新验证本机身份后才能导出密码".into());
+    }
+    let records = load_pw_records();
+    let mut lines = vec!["name,url,username,password".to_string()];
+    for r in records {
+        let password = pw_unprotect(&r.id, &r.blob).unwrap_or_default();
+        lines.push([
+            csv_cell(&r.site),
+            csv_cell(&r.site),
+            csv_cell(&r.username),
+            csv_cell(&password),
+        ].join(","));
+    }
+    let dir = app.path().download_dir().map_err(|e| format!("获取下载目录失败: {}", e))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {}", e))?;
+    let path = dir.join(format!("trawl-passwords-{}.csv", now_ts()));
+    write_atomic(&path, &lines.join("\r\n")).map_err(|e| format!("写盘失败: {}", e))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// 百度翻译官方 API：APPID + 密钥，签名 MD5(appid + q + salt + secret)。
@@ -6887,7 +7049,7 @@ const MOD_ALT_NR: u32 = 0x0001 | 0x4000;
 const MOD_CTRL_NR: u32 = 0x0002 | 0x4000;
 const MOD_CTRL_SHIFT_NR: u32 = 0x0002 | 0x0004 | 0x4000;
 
-const HOTKEYS: [(i32, u32, u32); 24] = [
+const HOTKEYS: [(i32, u32, u32); 25] = [
     (1, MOD_CTRL_NR, b'T' as u32),
     (2, MOD_CTRL_NR, b'H' as u32),
     (3, MOD_CTRL_NR, b'F' as u32),
@@ -6915,6 +7077,7 @@ const HOTKEYS: [(i32, u32, u32); 24] = [
     (22, MOD_CTRL_SHIFT_NR, b'N' as u32), // Ctrl+Shift+N 新建无痕窗口
     (23, MOD_CTRL_NR, b'G' as u32),       // Ctrl+G 查找下一处
     (24, MOD_CTRL_SHIFT_NR, b'I' as u32), // Ctrl+Shift+I 开发者工具
+    (25, MOD_CTRL_NR, b'P' as u32),       // Ctrl+P 打印（页面聚焦时由全局热键补发）
 ];
 
 /// 非 Windows 平台：热键依赖 Win32 RegisterHotKey，暂不提供
@@ -6996,6 +7159,7 @@ fn start_global_hotkeys(app: AppHandle) {
                         22 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "incognito" })); }
                         23 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "find_next" })); }
                         24 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "devtools" })); }
+                        25 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "print" })); }
                         _ => {}
                     }
                 }
@@ -7115,6 +7279,7 @@ fn desktop_run() {
             new_tab,
             open_internal,
             page_pressed,
+            page_context_menu,
             report_favicon,
             close_tabs,
             close_all_tabs_and_newtab,
@@ -7199,6 +7364,8 @@ fn desktop_run() {
             download_retry,
             export_backup,
             import_backup,
+            export_bookmarks_html,
+            export_passwords_csv,
             clear_browsing_data,
             get_initial_history_count,
             print_page,

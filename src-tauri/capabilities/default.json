@@ -41,6 +41,8 @@
     "allow-emit-shortcut",
     "allow-exit-app",
     "allow-export-backup",
+    "allow-export-bookmarks-html",
+    "allow-export-passwords-csv",
     "allow-find-in-page",
     "allow-force-close-app",
     "allow-get-ctxmenu",

@@ -675,11 +675,25 @@ SectionEnd
 Section Install
   SetOutPath $INSTDIR
 
+  ; 覆盖安装前检查主程序是否仍在运行，避免 Windows 文件占用导致安装失败。
+  ; 只提示用户手动关闭，不静默结束任何进程。
+  ${If} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+    System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x80000000, i 0, p 0, i 3, i 0x80, p 0) i .r0'
+    ${If} $0 == -1
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "检测到 Trawl 正在运行。请先关闭 Trawl，再点击确定继续安装。" IDOK retry_running_check
+      Abort "安装已取消：请先关闭 Trawl。"
+      retry_running_check:
+        System::Call 'kernel32::CreateFileW(w "$INSTDIR\${MAINBINARYNAME}.exe", i 0x80000000, i 0, p 0, i 3, i 0x80, p 0) i .r0'
+        ${If} $0 == -1
+          Abort "Trawl 仍在运行，请先关闭后重试。"
+        ${EndIf}
+    ${EndIf}
+    System::Call 'kernel32::CloseHandle(i r0)'
+  ${EndIf}
+
   !ifmacrodef NSIS_HOOK_PREINSTALL
     !insertmacro NSIS_HOOK_PREINSTALL
   !endif
-
-  ; 精简模板：不检查应用是否运行（避免 nsis_tauri_utils 插件依赖）
 
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"

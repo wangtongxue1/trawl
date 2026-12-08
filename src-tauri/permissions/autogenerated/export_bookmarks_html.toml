@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-export-bookmarks-html"
+description = "Enables the export_bookmarks_html command without any pre-configured scope."
+commands.allow = ["export_bookmarks_html"]
+
+[[permission]]
+identifier = "deny-export-bookmarks-html"
+description = "Denies the export_bookmarks_html command without any pre-configured scope."
+commands.deny = ["export_bookmarks_html"]

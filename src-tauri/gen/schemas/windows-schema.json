@@ -363,6 +363,18 @@
           "markdownDescription": "Enables the export_backup command without any pre-configured scope."
         },
         {
+          "description": "Enables the export_bookmarks_html command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-export-bookmarks-html",
+          "markdownDescription": "Enables the export_bookmarks_html command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the export_passwords_csv command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-export-passwords-csv",
+          "markdownDescription": "Enables the export_passwords_csv command without any pre-configured scope."
+        },
+        {
           "description": "Enables the find_in_page command without any pre-configured scope.",
           "type": "string",
           "const": "allow-find-in-page",
@@ -637,6 +649,12 @@
           "type": "string",
           "const": "allow-open-tablist",
           "markdownDescription": "Enables the open_tablist command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the page_context_menu command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-page-context-menu",
+          "markdownDescription": "Enables the page_context_menu command without any pre-configured scope."
         },
         {
           "description": "Enables the page_pressed command without any pre-configured scope.",
@@ -1143,6 +1161,18 @@
           "markdownDescription": "Denies the export_backup command without any pre-configured scope."
         },
         {
+          "description": "Denies the export_bookmarks_html command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-export-bookmarks-html",
+          "markdownDescription": "Denies the export_bookmarks_html command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the export_passwords_csv command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-export-passwords-csv",
+          "markdownDescription": "Denies the export_passwords_csv command without any pre-configured scope."
+        },
+        {
           "description": "Denies the find_in_page command without any pre-configured scope.",
           "type": "string",
           "const": "deny-find-in-page",
@@ -1417,6 +1447,12 @@
           "type": "string",
           "const": "deny-open-tablist",
           "markdownDescription": "Denies the open_tablist command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the page_context_menu command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-page-context-menu",
+          "markdownDescription": "Denies the page_context_menu command without any pre-configured scope."
         },
         {
           "description": "Denies the page_pressed command without any pre-configured scope.",

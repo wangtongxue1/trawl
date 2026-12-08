@@ -775,6 +775,59 @@ listen('ctx-action', (ev) => {
   }
 });
 
+/* ---- 网页内容右键：远程页把最小上下文交给 chrome，这里按 Chrome 习惯生成菜单 ---- */
+async function copyText(text) {
+  if (!text) return;
+  try { await navigator.clipboard.writeText(text); }
+  catch (_) {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (_) {}
+    ta.remove();
+  }
+}
+function openPageContextMenu(info) {
+  const x = Math.max(0, Number(info.x || 0));
+  const y = Math.max(0, Number(info.y || 0));
+  const tabId = info.tabId || (activeTab()?.id || '');
+  const items = [];
+  const add = (label, key, run) => items.push({ label, key, run });
+  if (info.linkUrl) {
+    add('在新标签页中打开链接', '', () => invoke('navigate_new_tab', { input: info.linkUrl }));
+    add('复制链接地址', '', () => copyText(info.linkUrl));
+    if (info.linkText) add('复制链接文字', '', () => copyText(info.linkText));
+    items.push({ sep: true });
+  }
+  if (info.imageUrl) {
+    add('在新标签页中打开图片', '', () => invoke('navigate_new_tab', { input: info.imageUrl }));
+    add('复制图片地址', '', () => copyText(info.imageUrl));
+    items.push({ sep: true });
+  }
+  if (info.selection) {
+    add('复制', 'Ctrl+C', () => copyText(info.selection));
+    add('搜索“' + (info.selection.length > 18 ? info.selection.slice(0, 18) + '…' : info.selection) + '”', '', () => {
+      invoke('navigate_new_tab', { input: info.selection });
+    });
+    items.push({ sep: true });
+  }
+  if (info.editable) {
+    add('粘贴', 'Ctrl+V', () => document.execCommand('paste'));
+    add('全选', 'Ctrl+A', () => document.execCommand('selectAll'));
+    items.push({ sep: true });
+  }
+  add('返回', 'Alt+←', () => invoke('nav_back'));
+  add('前进', 'Alt+→', () => invoke('nav_forward'));
+  add('重新加载', 'Ctrl+R', () => invoke('nav_reload'));
+  add('查看站点信息', '', () => invoke('ui_action', { what: 'site' }));
+  add('在页面上查找', 'Ctrl+F', () => openFindbar());
+  items.push({ sep: true });
+  add('检查', 'Ctrl+Shift+I', () => {
+    if (tabId) invoke('plugin:webview|internal_toggle_devtools', { label: tabId }).catch(() => {});
+  });
+  if (items.length) openCtxMenuAt(x, y, items, 210);
+}
+
 /** 左上角 Brand：打开 / 收起标签分组面板（独立浮层，Rust 侧做 toggle） */
 function showBrandMenu() {
   const r = wsPill.getBoundingClientRect();
@@ -1369,6 +1422,7 @@ function chromeToast(msg) {
   chromeToastTimer = setTimeout(() => el.classList.remove('on'), 2200);
 }
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
+listen('page-context-menu', (ev) => { if (ev.payload) openPageContextMenu(ev.payload); });
 listen('tray-hint', () => chromeToast('元搜已缩到托盘；右键托盘图标可退出，或在设置中改为直接退出'));
 // 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
 // 后端下载开始时自动弹出下载浮层（Chrome 行为）
@@ -1528,6 +1582,7 @@ listen('shortcut', (ev) => {
   else if (what === 'reopen_tab') reopenClosedTab();
   else if (what === 'fullscreen') toggleFullscreen();
   else if (what === 'devtools') toggleDevtools();
+  else if (what === 'print') invoke('print_page');
   else if (what === 'incognito') invoke('open_standalone_window', { incognito: true });
   else if (what === 'find_next') openFindbar();
 });
@@ -1620,6 +1675,12 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); cancelEdit(); return; }
   }
   if (e.key === 'Escape') {
+    const reload = $('#btn-reload');
+    if (reload && reload.title.startsWith('停止加载')) {
+      invoke('stop_loading');
+      e.preventDefault();
+      return;
+    }
     hideContextMenu();
     invoke('close_overlay').catch(() => {});
     // 多选态下 Esc 先清空选择并给出可见反馈，而不是静默清掉

@@ -21,6 +21,7 @@
   ],
   "permissions": [
     "allow-page-pressed",
+    "allow-page-context-menu",
     "allow-translate-text",
     "allow-pw-match",
     "allow-pw-autofill",

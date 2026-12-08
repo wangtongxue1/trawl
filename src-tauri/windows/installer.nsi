@@ -497,7 +497,7 @@ LangString choowHowToInstall 0 ""
 Function .onInit
   ; 某些 Windows 用户目录下 TEMP/TMP 带短名称或权限异常，NSIS 自解压到 %TEMP% 时会报
   ; "Error writing temporary file"。显式落到应用自己的安装根目录，避开系统临时目录。
-  WriteIniStr "$EXEDIR\nsis_temp.ini" "NSIS" "temp" "$INSTDIR\installer-temp"
+  WriteIniStr "$EXEDIR\nsis_temp.ini" "NSIS" "temp" "$EXEDIR\installer-temp"
   CreateDirectory "$INSTDIR\installer-temp"
 
   ${GetOptions} $CMDLINE "/P" $PassiveMode

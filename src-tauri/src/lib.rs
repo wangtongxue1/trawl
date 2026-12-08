@@ -2096,10 +2096,10 @@ const PAGE_BRIDGE: &str = r#"
   function countMatches(needle) {
     clearSelection();
     var total = 0;
-    var ok = window.find(needle, false, false, true, false, true, false);
+    var ok = window.find(needle, false, false, false, false, true, false);
     while (ok && total < 3000) {
       total += 1;
-      ok = window.find(needle, false, false, true, false, true, false);
+      ok = window.find(needle, false, false, false, false, true, false);
     }
     clearSelection();
     return total;

@@ -8,6 +8,8 @@
   --accent: #10b981; --accent-deep: #0b8f66;
   --panel: #ffffff; --bg: #f6f9f7; --border: #dfe7e1;
   --text: #1f2937; --text-dim: #6b7280; --danger: #ef4444;
+  --success: #16a34a; --warning: #d97706;
+  --soft: #f4f8f5; --soft-hover: #edf5f0;
   --shadow-sm: 0 1px 3px rgba(16,24,40,.10);
   --shadow-md: 0 6px 20px rgba(16,24,40,.12);
 }
@@ -16,6 +18,8 @@
   --panel: #262a31; --bg: #1d2025; --hover: rgba(255,255,255,.08);
   --divider: rgba(255,255,255,.09); --border: rgba(255,255,255,.12);
   --text: #e6e8eb; --text-dim: #98a2b3; --danger: #f87171;
+  --success: #4ade80; --warning: #fbbf24;
+  --soft: rgba(255,255,255,.055); --soft-hover: rgba(255,255,255,.09);
   --shadow-sm: 0 1px 3px rgba(0,0,0,.5);
   --shadow-md: 0 6px 20px rgba(0,0,0,.45);
 }
@@ -48,19 +52,29 @@ button, input { font-family: inherit; }
 }
 .head {
   display: flex; align-items: center; gap: 8px;
-  padding: 12px 16px;
+  min-height: 48px; padding: 8px 12px 8px 16px;
   border-bottom: 1px solid var(--border);
   font-size: 14px; font-weight: 600;
   flex-shrink: 0;
 }
-.head .count { font-size: 11px; color: var(--text-dim); font-weight: 400; }
+.head .count {
+  color: var(--text-dim); font-size: 11px; font-weight: 500;
+  background: var(--soft); border-radius: 999px; padding: 3px 8px;
+}
 .head button {
   margin-left: auto;
-  border: none; background: var(--bg); color: var(--text-dim);
-  border-radius: 8px; padding: 5px 11px; cursor: pointer; font-size: 12px;
+  border: none; background: transparent; color: var(--text-dim);
+  border-radius: 8px; padding: 5px 9px; cursor: pointer; font-size: 12px;
 }
-.head button:hover { background: var(--border); color: var(--text); }
+.head button:hover { background: var(--soft-hover); color: var(--text); }
 .head button + button { margin-left: 0; }
+#panel-close {
+  width: 28px; height: 28px; padding: 0;
+  display: grid; place-items: center;
+}
+#panel-close svg { width: 16px; height: 16px; }
+#panel-extra.hidden + #panel-close { margin-left: auto; }
+#panel-extra:not(.hidden) + #panel-close { margin-left: 4px; }
 
 .body { flex: 1; overflow-y: auto; padding: 8px; }
 .empty { color: var(--text-dim); font-size: 12px; padding: 18px; text-align: center; }
@@ -93,6 +107,105 @@ button, input { font-family: inherit; }
 .row .dl-act:hover { border-color: var(--accent); color: var(--accent-deep); }
 .row .dl-hint { font-size: 11px; color: var(--text-dim); flex-shrink: 0; }
 
+/* 下载气泡 */
+.dl-bubble-body {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 8px !important; overflow: hidden !important;
+}
+.dl-bubble-list {
+  flex: 1; min-height: 0; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+  scrollbar-width: thin;
+}
+.dl-card {
+  display: grid; grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center; gap: 10px;
+  min-height: 70px; padding: 9px 8px 9px 10px;
+  border: 1px solid transparent; border-radius: 12px;
+  background: var(--soft); cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, transform .15s ease;
+}
+.dl-card:hover { background: var(--soft-hover); border-color: var(--border); }
+.dl-card:active { transform: scale(.99); }
+.dl-file-icon {
+  width: 42px; height: 42px; border-radius: 11px;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--accent) 13%, var(--panel));
+  color: var(--accent-deep); font-size: 10px; font-weight: 800;
+  letter-spacing: .02em; overflow: hidden;
+}
+.dl-file-icon.file-pdf { background: color-mix(in srgb, #ef4444 14%, var(--panel)); color: #dc2626; }
+.dl-file-icon.file-image { background: color-mix(in srgb, #8b5cf6 14%, var(--panel)); color: #7c3aed; }
+.dl-file-icon.file-archive { background: color-mix(in srgb, #f59e0b 16%, var(--panel)); color: #b45309; }
+.dl-file-icon.file-code { background: color-mix(in srgb, #3b82f6 14%, var(--panel)); color: #2563eb; }
+.dl-file-icon.file-sheet { background: color-mix(in srgb, #22c55e 15%, var(--panel)); color: #15803d; }
+.dl-card-main { min-width: 0; }
+.dl-card-title {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text); font-size: 12px; font-weight: 650; line-height: 1.35;
+}
+.dl-card-meta {
+  display: flex; align-items: center; gap: 6px;
+  min-width: 0; margin-top: 3px; color: var(--text-dim); font-size: 10px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.dl-card-meta > span:last-child {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+.dl-status {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px;
+  color: var(--accent-deep); font-weight: 650;
+}
+.dl-status::before {
+  content: ""; width: 6px; height: 6px; border-radius: 50%;
+  background: currentColor;
+}
+.dl-status.paused { color: var(--warning); }
+.dl-status.done { color: var(--success); }
+.dl-status.failed { color: var(--danger); }
+.dl-status.cancelled { color: var(--text-dim); }
+.dl-progress {
+  height: 4px; margin-top: 7px; overflow: hidden;
+  background: color-mix(in srgb, var(--border) 80%, transparent); border-radius: 999px;
+}
+.dl-progress i {
+  display: block; width: 0; height: 100%; border-radius: inherit;
+  background: var(--accent); transition: width .25s ease;
+}
+.dl-progress.indet i {
+  width: 34%; animation: dlslide 1.2s ease-in-out infinite;
+}
+.dl-progress.done i { background: var(--success); }
+.dl-progress.failed i { background: var(--danger); }
+.dl-progress.cancelled i { background: var(--text-dim); }
+.dl-card-actions { display: flex; align-items: center; gap: 3px; }
+.dl-action {
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px;
+  display: grid; place-items: center; background: transparent;
+  color: var(--text-dim); cursor: pointer;
+}
+.dl-action:hover { background: var(--panel); color: var(--accent-deep); box-shadow: var(--shadow-sm); }
+.dl-action.danger:hover { color: var(--danger); }
+.dl-action.primary { background: var(--accent); color: #fff; }
+.dl-action.primary:hover { background: var(--accent-deep); color: #fff; }
+.dl-action svg { width: 15px; height: 15px; }
+.dl-bubble-footer {
+  flex-shrink: 0; padding-top: 8px; border-top: 1px solid var(--border);
+}
+.dl-all {
+  width: 100%; min-height: 36px; border: 0; border-radius: 9px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  background: var(--accent); color: #fff; cursor: pointer;
+  font-size: 12px; font-weight: 650;
+}
+.dl-all:hover { background: var(--accent-deep); }
+.dl-all svg { width: 15px; height: 15px; }
+.dl-empty {
+  flex: 1; min-height: 128px; display: grid; place-items: center;
+  color: var(--text-dim); font-size: 12px;
+}
+@keyframes dlslide { 0% { margin-left: -34%; } 100% { margin-left: 100%; } }
+
 /* 下载面板 */
 .dl-main { min-width: 0; flex: 1; }
 .dl-line1 { display: flex; align-items: center; gap: 8px; min-width: 0; }
@@ -116,7 +229,6 @@ button, input { font-family: inherit; }
   transition: width .3s ease;
 }
 .dl-bar.indet i { width: 30%; animation: dlslide 1.2s ease-in-out infinite; }
-@keyframes dlslide { 0% { margin-left: -30%; } 100% { margin-left: 100%; } }
 
 /* 书签面板的文件夹分组标题 */
 .bm-group-head {
@@ -268,7 +380,7 @@ button, input { font-family: inherit; }
     <span id="panel-title">面板</span>
     <span id="panel-count" class="count"></span>
     <button id="panel-extra" class="hidden">清空</button>
-    <button id="panel-close">关闭 (Esc)</button>
+    <button id="panel-close" title="关闭 (Esc)" aria-label="关闭 (Esc)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
   </div>
   <div class="body" id="panel-body"></div>
 </div>
@@ -428,7 +540,10 @@ function showPanel(title) {
   $('#panel').classList.remove('hidden');
   $('#panel-title').textContent = title;
   // 默认 padding；书签双栏布局会自行置 0
-  if ($('#panel-body')) $('#panel-body').style.padding = '';
+  if ($('#panel-body')) {
+    $('#panel-body').style.padding = '';
+    $('#panel-body').classList.remove('dl-bubble-body');
+  }
 }
 
 async function loadState(force) {
@@ -1362,48 +1477,230 @@ async function openDownloads() {
   }
 }
 
+function dlIcon(name) {
+  const paths = {
+    open: '<path d="M4 5.5A1.5 1.5 0 0 1 5.5 4h4l1.6 2H18a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="m9 14 2-2 2 2 3-3 2 2"/>',
+    folder: '<path d="M3.5 7.5h6l1.7 2H20.5v7.8a1.7 1.7 0 0 1-1.7 1.7H5.2a1.7 1.7 0 0 1-1.7-1.7z"/><path d="M3.5 7.5V5.8A1.3 1.3 0 0 1 4.8 4.5h4l1.5 2h4.2"/>',
+    copy: '<rect x="8" y="8" width="10" height="11" rx="1.7"/><path d="M6 16H5.5A1.5 1.5 0 0 1 4 14.5v-9A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5V6"/>',
+    trash: '<path d="M5 7h14M10 4h4l1 3H9zM7 7l.8 12h8.4L17 7M10 11v5M14 11v5"/>',
+    pause: '<path d="M9 6v12M15 6v12"/>',
+    play: '<path d="m9 6 9 6-9 6z"/>',
+    close: '<path d="m6 6 12 12M18 6 6 18"/>',
+    retry: '<path d="M19 8v5h-5"/><path d="M18.2 13a7 7 0 1 1-1.7-6.3L19 8"/>',
+    install: '<path d="M12 4v10M8 10l4 4 4-4M5 19h14"/>',
+    list: '<path d="M8 6h11M8 12h11M8 18h11M4 6h.01M4 12h.01M4 18h.01"/>'
+  };
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.list}</svg>`;
+}
+
+function dlAction(label, icon, run, extraClass = '') {
+  const button = document.createElement('button');
+  button.className = `dl-action ${extraClass}`.trim();
+  button.type = 'button';
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.innerHTML = dlIcon(icon);
+  button.onclick = async (event) => {
+    event.stopPropagation();
+    await run();
+  };
+  return button;
+}
+
+function dlFileInfo(d) {
+  const name = (d.path || d.url || '').split(/[\\/]/).pop() || '下载文件';
+  const match = name.match(/\.([a-z0-9]{1,5})$/i);
+  const ext = match ? match[1].toUpperCase() : 'FILE';
+  const lower = ext.toLowerCase();
+  const kind = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp'].includes(lower) ? 'image'
+    : ['zip', 'rar', '7z', 'tar', 'gz'].includes(lower) ? 'archive'
+    : ['js', 'ts', 'json', 'html', 'css', 'xml', 'yml', 'yaml'].includes(lower) ? 'code'
+    : ['csv', 'xls', 'xlsx'].includes(lower) ? 'sheet'
+    : lower === 'pdf' ? 'pdf' : 'other';
+  return { name, ext, kind };
+}
+
 async function openDownloadBubble() {
   showPanel('下载');
   const body = $('#panel-body');
   if (!body) return;
-  body.innerHTML = '<div class="empty">正在读取下载记录…</div>';
+  $('#panel-extra').classList.add('hidden');
+  body.classList.add('dl-bubble-body');
+  body.innerHTML = '<div class="dl-empty">正在读取下载记录…</div>';
   let list = [];
   try { list = await invoke('get_downloads') || []; } catch {}
-  $('#panel-count').textContent = list.length ? list.length + ' 项' : '';
+  const running = list.filter(d => d.state === 'started' || d.state === 'paused').length;
+  $('#panel-count').textContent = list.length
+    ? `${list.length} 项${running ? ` · ${running} 进行中` : ''}`
+    : '';
   body.innerHTML = '';
-  const recent = list.slice(-8).reverse();
+  const recent = list.slice(-5).reverse();
+  const listEl = document.createElement('div');
+  listEl.className = 'dl-bubble-list';
   if (!recent.length) {
-    body.innerHTML = '<div class="empty">还没有下载记录</div>';
-    return;
+    const empty = document.createElement('div');
+    empty.className = 'dl-empty';
+    empty.textContent = '还没有下载记录';
+    listEl.appendChild(empty);
   }
   for (const d of recent) {
-    const name = (d.path || d.url || '').split(/[\\/]/).pop() || '下载文件';
-    const meta = d.state === 'done' ? '已完成'
+    const { name, ext, kind } = dlFileInfo(d);
+    const el = document.createElement('article');
+    el.className = 'dl-card';
+    el.tabIndex = 0;
+    el.setAttribute('role', 'button');
+    const fileIcon = document.createElement('div');
+    fileIcon.className = `dl-file-icon file-${kind}`;
+    fileIcon.textContent = ext.slice(0, 4);
+    fileIcon.title = `${ext} 文件`;
+    const main = document.createElement('div');
+    main.className = 'dl-card-main';
+    const title = document.createElement('div');
+    title.className = 'dl-card-title';
+    title.textContent = name;
+    title.title = d.path || d.url || name;
+    const meta = document.createElement('div');
+    meta.className = 'dl-card-meta';
+    const status = document.createElement('span');
+    const detail = document.createElement('span');
+    const stateClass = d.state === 'paused' ? 'paused'
+      : d.state === 'done' ? 'done'
+      : d.state === 'failed' ? 'failed'
+      : d.state === 'cancelled' ? 'cancelled' : '';
+    status.className = `dl-status ${stateClass}`.trim();
+    status.textContent = d.state === 'done' ? '已完成'
       : d.state === 'paused' ? '已暂停'
       : d.state === 'failed' ? '失败'
-      : d.state === 'cancelled' ? '已取消'
-      : '下载中';
-    const el = document.createElement('div');
-    el.className = 'row';
-    el.innerHTML = '<div class="dl-main"><div class="title"></div><div class="meta"></div></div>';
-    el.querySelector('.title').textContent = name;
-    el.querySelector('.meta').textContent = meta;
+      : d.state === 'cancelled' ? '已取消' : '下载中';
+    const received = Number(d.received) || 0;
+    const total = Number(d.total) || 0;
+    const pct = total > 0 ? Math.min(100, Math.round(received * 100 / total)) : 0;
+    let detailText = '';
+    if (d.state === 'done') {
+      detailText = received > 0 ? fmtBytes(received) : '';
+    } else if (d.state === 'failed') {
+      detailText = d.error || '未知错误';
+    } else if (d.state === 'cancelled') {
+      detailText = '任务已取消';
+    } else {
+      detailText = total > 0
+        ? `${pct}% · ${fmtBytes(received)}/${fmtBytes(total)}`
+        : `已下载 ${fmtBytes(received)}`;
+      if (d.speedBps > 0) detailText += ` · ${fmtBytes(d.speedBps)}/s`;
+      if (d.etaSecs > 0) detailText += ` · 剩余 ${d.etaSecs >= 60 ? Math.ceil(d.etaSecs / 60) + ' 分' : d.etaSecs + ' 秒'}`;
+    }
+    detail.textContent = detailText;
+    detail.title = detailText;
+    meta.append(status, detail);
+    const bar = document.createElement('div');
+    bar.className = `dl-progress ${stateClass}`.trim();
+    const fill = document.createElement('i');
+    if (d.state === 'done') fill.style.width = '100%';
+    else if (d.state === 'failed' || d.state === 'cancelled') fill.style.width = '100%';
+    else if (total > 0) fill.style.width = `${pct}%`;
+    else bar.classList.add('indet');
+    bar.appendChild(fill);
+    main.append(title, meta, bar);
+    const actions = document.createElement('div');
+    actions.className = 'dl-card-actions';
+    const refresh = () => openDownloadBubble();
+    const openFile = async () => {
+      try {
+        const ok = await invoke('open_download_file', { path: d.path });
+        if (!ok) toast('打开文件失败，文件可能已被移动或删除');
+      } catch { toast('打开文件失败，请检查路径'); }
+    };
+    const revealFile = async () => {
+      try { await invoke('reveal_download', { path: d.path }); }
+      catch { toast('定位文件失败，请检查路径'); }
+    };
+    const copyLink = async () => {
+      try { await navigator.clipboard.writeText(d.url); toast('下载链接已复制'); }
+      catch { toast('复制失败，请手动复制'); }
+    };
+    const removeItem = async () => {
+      try { await invoke('delete_download', { id: d.id }); await refresh(); }
+      catch { toast('删除失败，请重试'); }
+    };
+    if (d.state === 'done') {
+      if (d.id && String(d.id).startsWith('upd')) {
+        actions.appendChild(dlAction('安装', 'install', async () => {
+          const path = String(d.path || '').toLowerCase();
+          const kindName = path.endsWith('.msi') ? 'msi' : path.endsWith('.exe') ? 'nsis' : path.endsWith('.dmg') ? 'dmg' : 'portable';
+          try {
+            const ok = await invoke('install_update', { path: d.path, kind: kindName });
+            toast(ok ? '安装程序已启动，请按提示完成' : '请手动打开安装包完成安装');
+          } catch { toast('安装失败，请手动打开安装包'); }
+        }, 'primary'));
+      }
+      actions.appendChild(dlAction('打开文件', 'open', openFile));
+      actions.appendChild(dlAction('定位文件', 'folder', revealFile));
+      actions.appendChild(dlAction('复制链接', 'copy', copyLink));
+      actions.appendChild(dlAction('删除记录', 'trash', removeItem, 'danger'));
+    } else if (d.state === 'started' || d.state === 'paused') {
+      if (d.id && !String(d.id).startsWith('upd')) {
+        if (d.state === 'paused') {
+          actions.appendChild(dlAction('继续下载', 'play', async () => {
+            try { await invoke('download_resume', { id: d.id }); }
+            catch { toast('恢复失败，请重试'); }
+            await refresh();
+          }, 'primary'));
+        } else {
+          actions.appendChild(dlAction('暂停下载', 'pause', async () => {
+            try { await invoke('download_pause', { id: d.id }); }
+            catch { toast('暂停失败，请重试'); }
+            await refresh();
+          }));
+        }
+      }
+      if (d.id) {
+        actions.appendChild(dlAction('取消下载', 'close', async () => {
+          try {
+            const ok = await invoke('download_cancel', { id: d.id });
+            toast(ok ? '已取消下载' : '取消失败，请重试');
+          } catch { toast('取消失败：命令暂不可用'); }
+          await refresh();
+        }, 'danger'));
+      }
+    } else {
+      if (d.error !== '需要登录') {
+        actions.appendChild(dlAction('重试下载', 'retry', async () => {
+          try {
+            const ok = await invoke('download_retry', { url: d.url });
+            toast(ok ? '已重新开始下载' : '重试失败，请重试');
+          } catch { toast('重试失败：命令暂不可用'); }
+          await refresh();
+        }, 'primary'));
+      }
+      if (d.id) actions.appendChild(dlAction('删除记录', 'trash', removeItem, 'danger'));
+    }
+    el.append(fileIcon, main, actions);
     el.onclick = async () => {
       if (d.state === 'done' && d.path) {
-        try { await invoke('open_download_file', { path: d.path }); } catch {}
+        await openFile();
         return;
       }
-      closeOverlay();
       await invoke('ui_action', { what: 'downloads' });
     };
-    body.appendChild(el);
+    el.addEventListener('keydown', (event) => {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target === el) {
+        event.preventDefault();
+        el.click();
+      }
+    });
+    listEl.appendChild(el);
   }
+  const footer = document.createElement('div');
+  footer.className = 'dl-bubble-footer';
   const all = document.createElement('button');
-  all.className = 'btn';
-  all.textContent = '查看所有下载';
-  all.style.cssText = 'margin:10px;width:calc(100% - 20px)';
-  all.onclick = async () => { closeOverlay(); await invoke('ui_action', { what: 'downloads' }); };
-  body.appendChild(all);
+  all.className = 'dl-all';
+  all.type = 'button';
+  all.innerHTML = `${dlIcon('list')}<span>查看所有下载</span>`;
+  all.onclick = async () => { await invoke('ui_action', { what: 'downloads' }); };
+  footer.appendChild(all);
+  body.append(listEl, footer);
+  const desiredHeight = Math.min(430, Math.max(220, 126 + recent.length * 74));
+  invoke('resize_overlay', { height: desiredHeight }).catch(() => {});
 }
 
 /* ==================== 命令面板 ==================== */

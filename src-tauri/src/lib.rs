@@ -3982,7 +3982,7 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
             opens -= 1;
         }
         for depth in common..segs.len() {
-            lines.push(format!("<DT><H3>{}</H3>", html_escape(segs[depth - 1])));
+            lines.push(format!("<DT><H3>{}</H3>", html_escape(segs[depth])));
             lines.push("<DL><p>".into());
             opens += 1;
         }
@@ -5469,8 +5469,8 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
         }
         "download-bubble" => {
             let ow = 380.0_f64.min(w - 24.0).max(300.0);
-            let oh = 360.0_f64.min(h - 80.0).max(220.0);
-            (x + w - ow - 12.0, y + 44.0, ow, oh)
+            let oh = 430.0_f64.min(h - 24.0).max(220.0);
+            (x + w - ow - 12.0, y + 8.0, ow, oh)
         }
         "site" => {
             let ow = 420.0_f64.min(w - 48.0).max(320.0);
@@ -6569,7 +6569,7 @@ fn toggle_vertical_tabs(app: AppHandle) {
 /// 新建独立窗口 / 无痕窗口：一个只含单页的内置浏览窗口（不写历史）
 #[tauri::command]
 #[cfg(desktop)]
-fn open_standalone_window(app: AppHandle, incognito: bool) {
+fn open_standalone_window(app: AppHandle, incognito: bool) -> Result<(), String> {
     let label = gen_id("standalone");
     let title = if incognito { "无痕窗口 · Trawl" } else { "Trawl" };
     let url = if incognito {
@@ -6592,28 +6592,33 @@ fn open_standalone_window(app: AppHandle, incognito: bool) {
         let data_dir = incognito_data_dir(&label);
         builder = builder.data_directory(data_dir);
     }
-    let built = builder.build();
+    let built = builder.build().map_err(|e| {
+        let message = format!("创建独立窗口失败: {}", e);
+        debug_log(&message);
+        message
+    })?;
     #[cfg(windows)]
-    if let Ok(w) = &built {
+    {
+        let w = &built;
         if let Ok(raw) = w.hwnd() {
             apply_taskbar_icon(raw.0 as *mut std::ffi::c_void, false);
         }
     }
     if incognito {
-        if let Ok(w) = &built {
-            let data_dir = incognito_data_dir(&label);
-            w.on_window_event(move |event| {
-                if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
-                    let dir = data_dir.clone();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_millis(300));
-                        let _ = std::fs::remove_dir_all(&dir);
-                    });
-                }
-            });
-        }
+        let w = &built;
+        let data_dir = incognito_data_dir(&label);
+        w.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                let dir = data_dir.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(300));
+                    let _ = std::fs::remove_dir_all(&dir);
+                });
+            }
+        });
     }
     drop(built);
+    Ok(())
 }
 
 // ==================== 页面缩放 ====================

@@ -1483,7 +1483,10 @@ listen('shortcut', (ev) => {
   else if (what === 'fullscreen') toggleFullscreen();
   else if (what === 'devtools') toggleDevtools();
   else if (what === 'print') invoke('print_page');
-  else if (what === 'incognito') invoke('open_standalone_window', { incognito: true });
+  else if (what === 'incognito') {
+    chromeToast('无痕窗口：不保存历史/书签/下载，不使用或保存密码');
+    invoke('open_standalone_window', { incognito: true });
+  }
   else if (what === 'find_next') openFindbar();
 });
 

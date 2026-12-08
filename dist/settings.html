@@ -1518,7 +1518,10 @@ document.getElementById('btn-open-data2').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-p').onclick = () => inv('open_data_dir');
 document.getElementById('btn-open-data-s').onclick = () => inv('open_data_dir');
 document.getElementById('btn-goto-kbd').onclick = () => activate('tabs');
-document.getElementById('btn-incognito').onclick = () => inv('open_standalone_window', { incognito: true });
+document.getElementById('btn-incognito').onclick = async () => {
+  if (!(await confirmBox('无痕窗口默认不保存历史、书签与下载记录，也不使用或保存密码。确定打开吗？', '无痕窗口', '打开'))) return;
+  await inv('open_standalone_window', { incognito: true });
+};
 document.getElementById('btn-open-groups').onclick = () => {
   // 分组面板是 chrome 侧的浮层，这里用快捷键触发不了，直接切到标签列表面板
   inv('open_tablist');

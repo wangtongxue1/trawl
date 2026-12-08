@@ -1081,6 +1081,12 @@ fn notify_download(app: &AppHandle, title: &str, body: &str) {
         .show();
 }
 
+#[cfg(desktop)]
+fn notify_status(app: &AppHandle, title: &str, body: &str) {
+    debug_log(&format!("{}：{}", title, body));
+    notify_download(app, title, body);
+}
+
 /// 下载目录：优先用设置里的自定义绝对路径，否则回退系统「下载」文件夹。
 #[cfg(desktop)]
 fn effective_download_dir(app: &AppHandle) -> PathBuf {
@@ -3021,6 +3027,20 @@ fn move_tab_to_folder(app: AppHandle, id: String, folderId: Option<String>) {
 
 #[tauri::command]
 fn toggle_bookmark(app: AppHandle, url: String, title: String) {
+    let active_label = app.state::<AppState>()
+        .active_tab
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+        .unwrap_or_default();
+    if app.state::<AppState>()
+        .incognito_tabs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(active_label.as_str())
+    {
+        return;
+    }
     let state = app.state::<AppState>();
     let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(pos) = bookmarks.iter().position(|b| b.url == url) {
@@ -4228,7 +4248,9 @@ fn export_passwords_csv(app: AppHandle, session: String) -> Result<String, Strin
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建目录失败: {}", e))?;
     let path = dir.join(format!("trawl-passwords-{}.csv", now_ts()));
     write_atomic(&path, &lines.join("\r\n")).map_err(|e| format!("写盘失败: {}", e))?;
-    Ok(path.to_string_lossy().into_owned())
+    let out = path.to_string_lossy().into_owned();
+    notify_status(&app, "密码导出完成", "CSV 已写入下载目录，请妥善保管");
+    Ok(out)
 }
 
 /// 百度翻译官方 API：APPID + 密钥，签名 MD5(appid + q + salt + secret)。
@@ -5025,11 +5047,24 @@ fn ask_native(app: &AppHandle, title: &str, message: &str, ok: &str, cancel: &st
 fn caller_host(app: &AppHandle, webview: &Webview) -> Option<String> {
     let label = webview.label();
     let st = app.state::<AppState>();
-    let url = st.tabs.lock().unwrap_or_else(|e| e.into_inner())
-        .iter().find(|t| t.id == label).map(|t| t.url.clone())?;
+    let tab = st.tabs.lock().unwrap_or_else(|e| e.into_inner())
+        .iter().find(|t| t.id == label).cloned()?;
+    if st.incognito_tabs.lock().unwrap_or_else(|e| e.into_inner()).contains(label) {
+        return None;
+    }
+    let url = tab.url;
     let u = tauri::Url::parse(&url).ok()?;
     if u.scheme() != "http" && u.scheme() != "https" { return None; }
     u.host_str().map(|h| h.to_lowercase())
+}
+
+fn caller_tab_is_incognito(app: &AppHandle, webview: &Webview) -> bool {
+    let label = webview.label();
+    app.state::<AppState>()
+        .incognito_tabs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(label)
 }
 
 fn site_matches_with_policy(app: &AppHandle, credential_site: &str, host: &str) -> bool {
@@ -5056,6 +5091,9 @@ fn pw_autofill(
     pw_key: String,
 ) -> Result<bool, String> {
     let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
+    if caller_tab_is_incognito(&app, &webview) {
+        return Err("无痕窗口不使用已保存密码".to_string());
+    }
     if !site_matches_with_policy(&app, &site, &host) {
         return Err("凭据与当前站点不匹配".to_string());
     }
@@ -5089,6 +5127,9 @@ fn pw_request_save(
     note: Option<String>,
 ) -> Result<bool, String> {
     let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
+    if caller_tab_is_incognito(&app, &webview) {
+        return Err("无痕窗口不保存密码".to_string());
+    }
     if !site_matches_with_policy(&app, &site, &host) {
         return Err("站点不匹配，拒绝保存".to_string());
     }
@@ -7277,6 +7318,11 @@ fn export_backup(app: AppHandle, include_passwords: Option<bool>, session: Optio
         "导出备份成功 path={} 历史={} 书签={} 密码={} 下载={}",
         out, payload.history.len(), payload.bookmarks.len(), payload.passwords.len(), payload.downloads.len()
     ));
+    notify_status(
+        &app,
+        "备份导出完成",
+        if include_passwords == Some(true) { "备份含密码，仅本机同账户可恢复" } else { "备份不含密码，已写入下载目录" },
+    );
     Ok(out)
 }
 

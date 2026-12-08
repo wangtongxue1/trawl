@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-show-find-result"
+description = "Enables the show_find_result command without any pre-configured scope."
+commands.allow = ["show_find_result"]
+
+[[permission]]
+identifier = "deny-show-find-result"
+description = "Denies the show_find_result command without any pre-configured scope."
+commands.deny = ["show_find_result"]

@@ -962,7 +962,11 @@ document.addEventListener('contextmenu', (e) => {
 const openFindbar = () => invoke('ui_action', { what: 'find' });
 const openHistory = () => invoke('ui_action', { what: 'history' });
 const openBookmarks = () => invoke('ui_action', { what: 'bookmarks' });
-const openDownloads = () => invoke('ui_action', { what: 'download-bubble' });
+const chromeBubbleOpen = { value: false };
+function openDownloads() {
+  chromeBubbleOpen.value = true;
+  invoke('ui_action', { what: 'download-bubble' });
+}
 
 /* ---- Chrome 式下载气泡 ---- */
 let dlBubbleTimer = null;
@@ -978,6 +982,7 @@ function closeDlBubble() {
   dlBubbleGen++;
   const b = $('#dl-bubble');
   if (b) b.classList.add('hidden');
+  chromeBubbleOpen.value = false;
   clearTimeout(dlBubbleTimer);
 }
 async function openDlBubble() {
@@ -985,6 +990,7 @@ async function openDlBubble() {
   const list = $('#dlb-list');
   if (!b || !list) return;
   const gen = ++dlBubbleGen;
+  chromeBubbleOpen.value = true;
   b.classList.remove('hidden');
   let rows = [];
   try { rows = await invoke('get_downloads') || []; } catch {}
@@ -1354,6 +1360,7 @@ $('#tabstrip').addEventListener('wheel', (e) => {
 document.addEventListener('mousedown', (e) => {
   if (e.target.closest('#address-wrap')) return;          // 点地址栏内部不退出编辑
   if (editing) endEdit();                                  // 其它任何位置：立即退出并恢复原样
+  if (chromeBubbleOpen.value && !e.target.closest('#dl-bubble') && !e.target.closest('#btn-dl')) closeDlBubble();
   if (e.target.closest('#btn-more') ||
       e.target.closest('#btn-tablist') || e.target.closest('#ws-pill')) return;
   invoke('close_overlay').catch(() => {});
@@ -1441,6 +1448,9 @@ listen('download-toast', (ev) => {
     el.classList.add('dl-toast');
     el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDownloads(); };
   }
+});
+listen('find-result-forward', (ev) => {
+  invoke('show_find_result', { result: ev.payload || {} }).catch(() => {});
 });
 
 /* ---- 自绘询问框（替代原生 confirm/prompt，避免 WebView2 假死） ---- */

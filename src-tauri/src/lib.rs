@@ -152,6 +152,9 @@ struct Bookmark {
     /// 所属文件夹路径（"/" 分隔，根书签为空串）。老数据无此字段时默认空，向后兼容
     #[serde(default)]
     folder: String,
+    /// 同一文件夹内的排序序号；老数据默认 0，前端按标题兜底
+    #[serde(default)]
+    order: usize,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -2082,6 +2085,55 @@ const PAGE_BRIDGE: &str = r#"
   if (window.__trawlBridge) return;
   window.__trawlBridge = true;
   var last = 0;
+  var findState = { text: '', index: -1, total: 0 };
+  function reportFind(current, total, wrapped) {
+    try {
+      window.__TAURI_INTERNALS__.invoke('report_find_result', {
+        text: findState.text, current: current, total: total, wrapped: !!wrapped
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  function runFind(backwards) {
+    var needle = findState.text;
+    if (!needle || !findState.total) return;
+    var next, wrapped;
+    if (backwards) {
+      next = findState.index <= 0 ? findState.total - 1 : findState.index - 1;
+      wrapped = findState.index <= 0;
+    } else {
+      next = findState.index >= findState.total - 1 ? 0 : findState.index + 1;
+      wrapped = findState.index >= findState.total - 1;
+    }
+    var sel = window.getSelection && window.getSelection();
+    if (sel) sel.removeAllRanges();
+    var found = window.find(needle, false, backwards, false, false, true, wrapped);
+    if (!found) {
+      findState.index = backwards ? findState.total - 1 : 0;
+      reportFind(findState.index + 1, findState.total, true);
+      return;
+    }
+    findState.index = next;
+    reportFind(next + 1, findState.total, wrapped);
+  }
+  window.addEventListener('trawl-find', function (ev) {
+    var detail = ev.detail || {};
+    var needle = String(detail.text || '').trim();
+    if (!needle) { findState = { text: '', index: -1, total: 0 }; return; }
+    var sel = window.getSelection && window.getSelection();
+    if (sel) sel.removeAllRanges();
+    var ok = window.find(needle, false, false, true, false, true, false);
+    var total = 0, guard = 0;
+    while (ok && guard < 3000) { total += 1; guard += 1; ok = window.find(needle, false, false, true, false, true, false); }
+    if (sel) sel.removeAllRanges();
+    findState = { text: needle, index: -1, total: total };
+    reportFind(total ? 1 : 0, total, false);
+    if (total && window.find(needle, false, false, false, false, true, false)) {
+      findState.index = 0;
+      reportFind(1, total, false);
+    }
+  });
+  window.addEventListener('trawl-find-next', function () { runFind(false); });
+  window.addEventListener('trawl-find-prev', function () { runFind(true); });
   document.addEventListener('mousedown', function () {
     var now = Date.now();
     if (now - last < 250) return;
@@ -2752,8 +2804,8 @@ fn toggle_bookmark(app: AppHandle, url: String, title: String) {
     if let Some(pos) = bookmarks.iter().position(|b| b.url == url) {
         bookmarks.remove(pos);
     } else {
-        bookmarks.push(Bookmark { url, title, folder: String::new() });
-        bookmarks.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+        let order = bookmarks.iter().filter(|b| b.folder.is_empty()).map(|b| b.order).max().unwrap_or(0) + 1;
+        bookmarks.push(Bookmark { url, title, folder: String::new(), order });
     }
     drop(bookmarks);
     save_bookmarks(&state);
@@ -2866,9 +2918,14 @@ fn move_bookmark(app: AppHandle, url: String, target_folder: String) -> bool {
     let mut found = false;
     {
         let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(b) = bookmarks.iter_mut().find(|b| b.url == url) {
-            b.folder = target_folder.clone();
-            found = true;
+        let next_order = bookmarks.iter().filter(|x| x.folder == target_folder && x.url != url).map(|x| x.order).max().unwrap_or(0) + 1;
+        let moving = bookmarks.iter().find(|b| b.url == url).map(|b| (b.folder.clone(), b.order));
+        if let Some((old_folder, old_order)) = moving {
+            if let Some(b) = bookmarks.iter_mut().find(|b| b.url == url) {
+                b.order = if old_folder == target_folder { old_order } else { next_order };
+                b.folder = target_folder.clone();
+                found = true;
+            }
         }
     }
     if found {
@@ -2887,6 +2944,29 @@ fn move_bookmark(app: AppHandle, url: String, target_folder: String) -> bool {
         push_state(&app);
     }
     found
+}
+
+/// 按当前文件夹可视顺序重排书签；urls 按展示顺序传入，未列出的书签排在后面。
+#[tauri::command]
+fn reorder_bookmarks(app: AppHandle, urls: Vec<String>, folder: String) -> bool {
+    let state = app.state::<AppState>();
+    {
+        let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut rank = std::collections::HashMap::new();
+        for (index, url) in urls.iter().enumerate() {
+            rank.entry(url.clone()).or_insert(index + 1);
+        }
+        let mut next_order = urls.len() + 1;
+        for b in bookmarks.iter_mut().filter(|b| b.folder == folder) {
+            b.order = match rank.get(&b.url) {
+                Some(index) => *index,
+                None => { let order = next_order; next_order += 1; order }
+            };
+        }
+    }
+    save_bookmarks(&state);
+    push_state(&app);
+    true
 }
 
 /// 修改书签标题
@@ -2973,13 +3053,37 @@ fn find_in_page(app: AppHandle, text: String, backwards: Option<bool>) {
             let backwards = backwards.unwrap_or(false);
             // 用 JSON 序列化转义，换行/引号/控制字符都不会破坏注入脚本
             let escaped = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
-            let js = format!(
-                "(function(){{var old=document.getElementById('__trawl_find_tip');if(old){{old.remove();}}var ok=window.find({},false,{},true);var tip=document.getElementById('__trawl_find_tip');if(!ok){{if(!tip){{tip=document.createElement('div');tip.id='__trawl_find_tip';tip.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font:13px sans-serif';document.body.appendChild(tip);}}tip.textContent='元搜：没有找到更多匹配';clearTimeout(window.__trawl_find_t);window.__trawl_find_t=setTimeout(function(){{tip.remove();}},1800);}}else if(tip){{tip.remove();}}}})()",
-                escaped, backwards
-            );
-            let _ = wv.eval(&js);
+            let dispatch = if backwards { "trawl-find-prev" } else { "trawl-find-next" };
+            let init_js = format!("window.dispatchEvent(new CustomEvent('trawl-find',{{detail:{{text:{}}}}}));", escaped);
+            let _ = wv.eval(&init_js);
+            let step_js = format!("window.dispatchEvent(new CustomEvent('{}',{{}}));", dispatch);
+            let _ = wv.eval(&step_js);
         }
     }
+}
+
+#[tauri::command]
+fn report_find_result(app: AppHandle, text: String, current: usize, total: usize, wrapped: bool) {
+    let _ = app.emit_to(
+        CHROME_LABEL,
+        "find-result-forward",
+        serde_json::json!({ "text": text, "current": current, "total": total, "wrapped": wrapped }),
+    );
+}
+
+#[tauri::command]
+fn show_find_result(app: AppHandle, result: serde_json::Value) {
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        let label = {
+            let state = app2.state::<AppState>();
+            let guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+            guard.as_ref().filter(|o| o.kind == "find").map(|o| o.label.clone())
+        };
+        if let Some(label) = label {
+            let _ = app2.emit_to(&label, "find-result", result);
+        }
+    });
 }
 
 // ---- 工作区 ----
@@ -3784,6 +3888,9 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
     for b in bookmarks {
         group.entry(b.folder.clone()).or_default().push(b);
     }
+    for items in group.values_mut() {
+        items.sort_by(|a, b| a.order.cmp(&b.order).then_with(|| a.title.cmp(&b.title)).then_with(|| a.url.cmp(&b.url)));
+    }
     let mut folder_paths: Vec<String> = folders;
     for path in group.keys() {
         if !path.is_empty() && !folder_paths.contains(path) {
@@ -4313,7 +4420,8 @@ fn collect_bookmark_nodes(node: Option<&serde_json::Value>, out: &mut Vec<Bookma
             .unwrap_or("")
             .to_string();
         if url.starts_with("http") {
-            out.push(Bookmark { url, title, folder: folder.to_string() });
+            let order = out.iter().filter(|b| b.folder == folder).map(|b| b.order).max().unwrap_or(0) + 1;
+            out.push(Bookmark { url, title, folder: folder.to_string(), order });
         }
         return;
     }
@@ -4363,7 +4471,7 @@ fn find_tag_ci(bytes: &[u8], needle_lower: &[u8], from: usize) -> Option<usize> 
 fn parse_bookmarks_html(path: &str) -> Result<Vec<Bookmark>, String> {
     let content = std::fs::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
     let bytes = content.as_bytes();
-    let mut out = Vec::new();
+    let mut out: Vec<Bookmark> = Vec::new();
     let mut stack: Vec<String> = Vec::new(); // 当前文件夹路径栈
     let mut i = 0usize;
     while i < bytes.len() {
@@ -4402,7 +4510,9 @@ fn parse_bookmarks_html(path: &str) -> Result<Vec<Bookmark>, String> {
         let Some(text_end) = find_tag_ci(bytes, b"</a", tstart) else { break };
         let title = content[tstart..text_end].trim().to_string();
         if url.starts_with("http") {
-            out.push(Bookmark { url, title, folder: stack.join("/") });
+                        let folder = stack.join("/");
+            let order = out.iter().filter(|b| b.folder == folder).map(|b| b.order).max().unwrap_or(0) + 1;
+            out.push(Bookmark { url, title, folder, order });
         }
         i = text_end + 3;
     }
@@ -5293,8 +5403,8 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
         }
         "download-bubble" => {
             let ow = 380.0_f64.min(w - 24.0).max(300.0);
-            let oh = 320.0_f64.min(h - 80.0).max(180.0);
-            (x + w - ow - 12.0, y + 48.0, ow, oh)
+            let oh = 360.0_f64.min(h - 80.0).max(220.0);
+            (x + w - ow - 12.0, y + 44.0, ow, oh)
         }
         "site" => {
             let ow = 420.0_f64.min(w - 48.0).max(320.0);
@@ -5553,6 +5663,7 @@ fn create_popup(
 fn show_overlay(app: &AppHandle, kind: &str) {
     let state = app.state::<AppState>();
     let (ox, oy, ow, oh) = overlay_rect(&state, kind);
+    let oh = oh.min(popup_max_h(app, oy));
     create_popup(
         app,
         format!("overlay.html?action={}", kind),
@@ -7301,12 +7412,15 @@ fn desktop_run() {
             rename_bookmark_folder,
             delete_bookmark_folder,
             move_bookmark,
+            reorder_bookmarks,
             rename_bookmark,
             remove_bookmarks_batch,
             get_history,
             clear_history,
             remove_history_entry,
             find_in_page,
+            report_find_result,
+            show_find_result,
             new_workspace,
             rename_workspace,
             ungroup_workspace,

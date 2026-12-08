@@ -801,10 +801,22 @@
           "markdownDescription": "Enables the reopen_tab command without any pre-configured scope."
         },
         {
+          "description": "Enables the reorder_bookmarks command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-reorder-bookmarks",
+          "markdownDescription": "Enables the reorder_bookmarks command without any pre-configured scope."
+        },
+        {
           "description": "Enables the report_favicon command without any pre-configured scope.",
           "type": "string",
           "const": "allow-report-favicon",
           "markdownDescription": "Enables the report_favicon command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the report_find_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-report-find-result",
+          "markdownDescription": "Enables the report_find_result command without any pre-configured scope."
         },
         {
           "description": "Enables the reset_settings command without any pre-configured scope.",
@@ -847,6 +859,12 @@
           "type": "string",
           "const": "allow-set-pins",
           "markdownDescription": "Enables the set_pins command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the show_find_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-show-find-result",
+          "markdownDescription": "Enables the show_find_result command without any pre-configured scope."
         },
         {
           "description": "Enables the skip_update command without any pre-configured scope.",
@@ -1599,10 +1617,22 @@
           "markdownDescription": "Denies the reopen_tab command without any pre-configured scope."
         },
         {
+          "description": "Denies the reorder_bookmarks command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-reorder-bookmarks",
+          "markdownDescription": "Denies the reorder_bookmarks command without any pre-configured scope."
+        },
+        {
           "description": "Denies the report_favicon command without any pre-configured scope.",
           "type": "string",
           "const": "deny-report-favicon",
           "markdownDescription": "Denies the report_favicon command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the report_find_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-report-find-result",
+          "markdownDescription": "Denies the report_find_result command without any pre-configured scope."
         },
         {
           "description": "Denies the reset_settings command without any pre-configured scope.",
@@ -1645,6 +1675,12 @@
           "type": "string",
           "const": "deny-set-pins",
           "markdownDescription": "Denies the set_pins command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the show_find_result command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-show-find-result",
+          "markdownDescription": "Denies the show_find_result command without any pre-configured scope."
         },
         {
           "description": "Denies the skip_update command without any pre-configured scope.",

@@ -22,6 +22,7 @@
   "permissions": [
     "allow-page-pressed",
     "allow-page-context-menu",
+    "allow-report-find-result",
     "allow-translate-text",
     "allow-pw-match",
     "allow-pw-autofill",

@@ -189,6 +189,8 @@ button, input { font-family: inherit; }
 .bm-list .row { padding: 7px 8px; }
 .bm-list .row .title { flex-shrink: 0; max-width: 42%; }
 .bm-list .row .url { max-width: none; flex: 1; direction: ltr; text-align: left; }
+.bm-list .row.bm-draggable { cursor: grab; }
+.bm-list .row.bm-dragging { opacity: .45; cursor: grabbing; }
 
 /* 页内查找条 */
 #site-info-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--divider); }
@@ -224,6 +226,11 @@ button, input { font-family: inherit; }
   padding: 7px 11px; font-size: 12px; cursor: pointer; flex-shrink: 0;
 }
 #findbar button:hover { background: var(--accent); color: #fff; }
+#findbar .find-count {
+  min-width: 54px; text-align: center; color: var(--text-dim);
+  font-size: 12px; font-variant-numeric: tabular-nums; flex-shrink: 0;
+}
+#findbar .find-count.wrap { color: var(--accent); font-weight: 600; }
 
 /* 命令面板 */
 #palette-input {
@@ -250,6 +257,7 @@ button, input { font-family: inherit; }
 
 <div id="findbar" class="hidden">
   <input id="find-input" type="text" placeholder="在页面中查找…（Enter 下一处）">
+  <span id="find-count" class="find-count" aria-live="polite">0/0</span>
   <button id="find-prev" title="上一处（Shift+Enter）">↑</button>
   <button id="find-next">下一处</button>
   <button id="find-close">关闭</button>
@@ -283,6 +291,7 @@ try {
 } catch {}
 
 const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
 const $ = (s) => document.querySelector(s);
 
 // 内联右键菜单（overlay 是最上层浮层，内部 DOM 不会被遮挡）
@@ -434,17 +443,32 @@ function openFind() {
   $('#panel').classList.add('hidden');
   $('#palette').classList.add('hidden');
   $('#findbar').classList.remove('hidden');
+  const count = $('#find-count');
+  const setCount = (current, total, wrapped) => {
+    if (!count) return;
+    count.textContent = total ? `${current}/${total}` : '0/0';
+    count.classList.toggle('wrap', !!wrapped);
+  };
+  setCount(0, 0, false);
   const i = $('#find-input');
   i.focus();
   const go = (backwards) => {
     const t = i.value.trim();
-    if (t) invoke('find_in_page', { text: t, backwards: !!backwards }).catch(() => {});
+    if (t) {
+      setCount(0, 0, false);
+      invoke('find_in_page', { text: t, backwards: !!backwards }).catch(() => setCount(0, 0, false));
+    }
   };
   let timer = null;
   i.oninput = () => {
     clearTimeout(timer);
     timer = setTimeout(() => { i.value.trim() ? go(false) : invoke('find_in_page', { text: '', backwards: false }).catch(() => {}); }, 120);
   };
+  listen('find-result', (ev) => {
+    const p = ev.payload || {};
+    if (!p.text || p.text !== i.value.trim()) return;
+    setCount(Number(p.current) || 0, Number(p.total) || 0, !!p.wrapped);
+  });
   $('#find-prev').onclick = () => go(true);
   $('#find-next').onclick = () => go(false);
   i.onkeydown = (e) => {
@@ -841,6 +865,9 @@ async function openBookmarks() {
   function visibleBm() {
     const node = bmNodeAt(tree, bmCurrentFolder);
     let bms = bmCollect(node, []);
+    bms.sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0)
+      || String(a.title || '').localeCompare(String(b.title || ''), 'zh-CN')
+      || String(a.url || '').localeCompare(String(b.url || '')));
     if (bmSearchText) {
       const q = bmSearchText.toLowerCase();
       bms = bms.filter(b => (b.title || '').toLowerCase().includes(q) || (b.url || '').toLowerCase().includes(q));
@@ -890,6 +917,34 @@ async function openBookmarks() {
       fav.style.background = bmFavColor(b.title || b.url);
       itemRow.insertBefore(fav, itemRow.firstChild);
       itemRow.dataset.bmUrl = b.url;
+      if (!bmSelectMode) {
+        itemRow.draggable = true;
+        itemRow.classList.add('bm-draggable');
+        itemRow.addEventListener('dragstart', (e) => {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', b.url);
+          window.__bmDragUrl = b.url;
+          itemRow.classList.add('bm-dragging');
+        });
+        itemRow.addEventListener('dragend', () => itemRow.classList.remove('bm-dragging'));
+        itemRow.addEventListener('dragover', (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; });
+        itemRow.addEventListener('drop', async (e) => {
+          e.preventDefault(); e.stopPropagation();
+          const from = e.dataTransfer.getData('text/plain') || window.__bmDragUrl;
+          if (!from || from === b.url) return;
+          window.__bmDragUrl = '';
+          const urls = visibleBm().map(x => x.url);
+          const fromIndex = urls.indexOf(from);
+          const toIndex = urls.indexOf(b.url);
+          if (fromIndex < 0 || toIndex < 0) return;
+          urls.splice(fromIndex, 1);
+          urls.splice(toIndex, 0, from);
+          try {
+            await invoke('reorder_bookmarks', { urls, folder: bmCurrentFolder || '' });
+            st = null; openBookmarks();
+          } catch (err) { toast('排序失败：' + String(err)); }
+        });
+      }
       // 书签右键：改标题 / 移动到文件夹 / 删除
       if (!bmSelectMode) {
         itemRow.addEventListener('contextmenu', (e) => {

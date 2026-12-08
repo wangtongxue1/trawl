@@ -1564,8 +1564,15 @@ function toggleFullscreen() {
 function toggleDevtools() {
   const tab = activeTab();
   const label = tab ? tab.id : (state.activeTab || undefined);
-  invoke('plugin:webview|internal_toggle_devtools', label ? { label } : {})
-    .catch(() => {});
+  const isInternalTab = !!tab && (
+    String(tab.url || '').startsWith('trawl://') ||
+    String(tab.url || '').includes('/newtab.html') ||
+    String(tab.url || '').includes('/settings.html') ||
+    String(tab.url || '').includes('/passwords.html')
+  );
+  const target = isInternalTab || !label ? { label: 'ui' } : { label };
+  invoke('plugin:webview|internal_toggle_devtools', target)
+    .catch((err) => chromeToast('开发者工具打开失败：' + String(err && err.message || err)));
 }
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F11') {

@@ -549,6 +549,8 @@ struct AppState {
     closed_tabs: Mutex<Vec<(String, String)>>,
     /// 最近一次本机身份验证通过的时间戳（秒）。保留给可选的本机验证命令使用。
     pw_verified_at: Mutex<u64>,
+    /// 当前页内查找词，用于校验远程页回传的查找结果
+    find_query: Mutex<String>,
 }
 
 impl Default for AppState {
@@ -582,6 +584,7 @@ impl Default for AppState {
             pause_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
             pw_verified_at: Mutex::new(0),
+            find_query: Mutex::new(String::new()),
         }
     }
 }
@@ -2086,6 +2089,28 @@ const PAGE_BRIDGE: &str = r#"
   window.__trawlBridge = true;
   var last = 0;
   var findState = { text: '', index: -1, total: 0 };
+  function clearSelection() {
+    var sel = window.getSelection && window.getSelection();
+    if (sel) sel.removeAllRanges();
+  }
+  function countMatches(needle) {
+    clearSelection();
+    var total = 0;
+    var ok = window.find(needle, false, false, true, false, true, false);
+    while (ok && total < 3000) {
+      total += 1;
+      ok = window.find(needle, false, false, true, false, true, false);
+    }
+    clearSelection();
+    return total;
+  }
+  function selectMatch(needle, backwards, wrap) {
+    clearSelection();
+    var found = window.find(needle, false, backwards, false, false, true, !!wrap);
+    if (found) return true;
+    clearSelection();
+    return !!window.find(needle, false, backwards, false, false, true, true);
+  }
   function reportFind(current, total, wrapped) {
     try {
       window.__TAURI_INTERNALS__.invoke('report_find_result', {
@@ -2096,21 +2121,14 @@ const PAGE_BRIDGE: &str = r#"
   function runFind(backwards) {
     var needle = findState.text;
     if (!needle || !findState.total) return;
-    var next, wrapped;
-    if (backwards) {
-      next = findState.index <= 0 ? findState.total - 1 : findState.index - 1;
-      wrapped = findState.index <= 0;
-    } else {
-      next = findState.index >= findState.total - 1 ? 0 : findState.index + 1;
-      wrapped = findState.index >= findState.total - 1;
-    }
-    var sel = window.getSelection && window.getSelection();
-    if (sel) sel.removeAllRanges();
-    var found = window.find(needle, false, backwards, false, false, true, wrapped);
-    if (!found) {
-      findState.index = backwards ? findState.total - 1 : 0;
-      reportFind(findState.index + 1, findState.total, true);
-      return;
+    var wrapped = backwards ? findState.index <= 0 : findState.index >= findState.total - 1;
+    var next = backwards
+      ? (findState.index <= 0 ? findState.total - 1 : findState.index - 1)
+      : (findState.index >= findState.total - 1 ? 0 : findState.index + 1);
+    if (!selectMatch(needle, backwards, false)) {
+      if (!selectMatch(needle, backwards, true)) return;
+      wrapped = true;
+      next = backwards ? findState.total - 1 : 0;
     }
     findState.index = next;
     reportFind(next + 1, findState.total, wrapped);
@@ -2118,19 +2136,20 @@ const PAGE_BRIDGE: &str = r#"
   window.addEventListener('trawl-find', function (ev) {
     var detail = ev.detail || {};
     var needle = String(detail.text || '').trim();
-    if (!needle) { findState = { text: '', index: -1, total: 0 }; return; }
-    var sel = window.getSelection && window.getSelection();
-    if (sel) sel.removeAllRanges();
-    var ok = window.find(needle, false, false, true, false, true, false);
-    var total = 0, guard = 0;
-    while (ok && guard < 3000) { total += 1; guard += 1; ok = window.find(needle, false, false, true, false, true, false); }
-    if (sel) sel.removeAllRanges();
-    findState = { text: needle, index: -1, total: total };
-    reportFind(total ? 1 : 0, total, false);
-    if (total && window.find(needle, false, false, false, false, true, false)) {
-      findState.index = 0;
-      reportFind(1, total, false);
+    if (!needle) {
+      findState = { text: '', index: -1, total: 0 };
+      clearSelection();
+      reportFind(0, 0, false);
+      return;
     }
+    var total = countMatches(needle);
+    findState = { text: needle, index: -1, total: total };
+    if (!total || !selectMatch(needle, false, false)) {
+      reportFind(0, total, false);
+      return;
+    }
+    findState.index = 0;
+    reportFind(1, total, false);
   });
   window.addEventListener('trawl-find-next', function () { runFind(false); });
   window.addEventListener('trawl-find-prev', function () { runFind(true); });
@@ -2521,6 +2540,20 @@ fn page_context_menu(app: AppHandle, webview: Webview, info: serde_json::Value) 
     let mut payload = info;
     let tab_id = webview.label().to_string();
     if let Some(obj) = payload.as_object_mut() {
+        for key in ["linkUrl", "imageUrl", "srcUrl"] {
+            let safe = obj.get(key).and_then(|v| v.as_str())
+                .filter(|v| v.len() <= 4096 && (v.starts_with("http://") || v.starts_with("https://")))
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            obj.insert(key.into(), serde_json::json!(safe));
+        }
+        for key in ["selection", "linkText"] {
+            let mut text = obj.get(key).and_then(|v| v.as_str()).unwrap_or("").to_string();
+            if text.chars().count() > 500 {
+                text = text.chars().take(500).collect();
+            }
+            obj.insert(key.into(), serde_json::json!(text));
+        }
         obj.insert("tabId".into(), serde_json::json!(tab_id));
     }
     let _ = app.emit_to(CHROME_LABEL, "page-context-menu", payload);
@@ -2954,13 +2987,23 @@ fn reorder_bookmarks(app: AppHandle, urls: Vec<String>, folder: String) -> bool 
         let mut bookmarks = state.bookmarks.lock().unwrap_or_else(|e| e.into_inner());
         let mut rank = std::collections::HashMap::new();
         for (index, url) in urls.iter().enumerate() {
-            rank.entry(url.clone()).or_insert(index + 1);
+            rank.entry((folder.clone(), url.clone())).or_insert(index + 1);
         }
-        let mut next_order = urls.len() + 1;
-        for b in bookmarks.iter_mut().filter(|b| b.folder == folder) {
-            b.order = match rank.get(&b.url) {
+        let mut next_order = std::collections::HashMap::new();
+        let counts = {
+            let mut m = std::collections::HashMap::new();
+            for b in bookmarks.iter() {
+                *m.entry(b.folder.clone()).or_insert(0usize) += 1;
+            }
+            m
+        };
+        for b in bookmarks.iter_mut() {
+            let key = (b.folder.clone(), b.url.clone());
+            let remaining = *counts.get(&b.folder).unwrap_or(&0);
+            let fallback = next_order.entry(b.folder.clone()).or_insert(remaining + 1);
+            b.order = match rank.get(&key) {
                 Some(index) => *index,
-                None => { let order = next_order; next_order += 1; order }
+                None => { let order = *fallback; *fallback += 1; order }
             };
         }
     }
@@ -3044,26 +3087,37 @@ fn find_in_page(app: AppHandle, text: String, backwards: Option<bool>) {
     let text = text.trim().to_string();
     let state = app.state::<AppState>();
     let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(id) = active {
-        if let Some(wv) = app.get_webview(&id) {
-            if text.is_empty() {
-                let _ = wv.eval("(function(){var old=document.getElementById('__trawl_find_tip');if(old)old.remove();window.getSelection&&window.getSelection().removeAllRanges();})()");
-                return;
-            }
-            let backwards = backwards.unwrap_or(false);
-            // 用 JSON 序列化转义，换行/引号/控制字符都不会破坏注入脚本
-            let escaped = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
-            let dispatch = if backwards { "trawl-find-prev" } else { "trawl-find-next" };
-            let init_js = format!("window.dispatchEvent(new CustomEvent('trawl-find',{{detail:{{text:{}}}}}));", escaped);
-            let _ = wv.eval(&init_js);
-            let step_js = format!("window.dispatchEvent(new CustomEvent('{}',{{}}));", dispatch);
-            let _ = wv.eval(&step_js);
-        }
+    let Some(id) = active else { return };
+    let Some(wv) = app.get_webview(&id) else { return };
+    let mut query = state.find_query.lock().unwrap_or_else(|e| e.into_inner());
+    let escaped = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
+    if text.is_empty() {
+        query.clear();
+        drop(query);
+        let _ = wv.eval("window.dispatchEvent(new CustomEvent('trawl-find',{detail:{text:''}}));");
+        let _ = app.emit_to(CHROME_LABEL, "find-result-forward", serde_json::json!({ "text": "", "current": 0, "total": 0, "wrapped": false }));
+        return;
+    }
+    let changed = *query != text;
+    *query = text.to_string();
+    drop(query);
+    if changed || !backwards.unwrap_or(false) {
+        let init_js = format!("window.dispatchEvent(new CustomEvent('trawl-find',{{detail:{{text:{}}}}}));", escaped);
+        let _ = wv.eval(&init_js);
+    } else {
+        let _ = wv.eval("window.dispatchEvent(new CustomEvent('trawl-find-prev',{}));");
     }
 }
 
 #[tauri::command]
-fn report_find_result(app: AppHandle, text: String, current: usize, total: usize, wrapped: bool) {
+#[cfg(desktop)]
+fn report_find_result(app: AppHandle, webview: Webview, text: String, current: usize, total: usize, wrapped: bool) {
+    if total > 3000 || current > total { return; }
+    let state = app.state::<AppState>();
+    let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if active.as_deref() != Some(webview.label()) { return; }
+    let query = state.find_query.lock().unwrap_or_else(|e| e.into_inner());
+    if query.is_empty() || *query != text { return; }
     let _ = app.emit_to(
         CHROME_LABEL,
         "find-result-forward",
@@ -3861,12 +3915,23 @@ fn translate_via_azure(texts: &[String], to: &str, cred: &TranslateCredentials) 
 }
 
 fn csv_cell(value: &str) -> String {
-    let escaped = value.replace('"', "\"\"");
+    let mut escaped = value.replace('"', "\"\"");
+    if escaped.starts_with('=') || escaped.starts_with('+') || escaped.starts_with('-') || escaped.starts_with('@') {
+        escaped.insert(0, '\'');
+    }
     if escaped.contains(',') || escaped.contains('"') || escaped.contains('\n') || escaped.contains('\r') {
         format!("\"{}\"", escaped)
     } else {
         escaped
     }
+}
+
+fn html_escape(value: &str) -> String {
+    value.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 /// 导出书签为 Netscape HTML（Chrome/Edge/Firefox 通用格式）
@@ -3915,7 +3980,7 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
             opens -= 1;
         }
         for depth in common..segs.len() {
-            lines.push(format!("<DT><H3>{}</H3>", csv_cell(segs[depth - 1])));
+            lines.push(format!("<DT><H3>{}</H3>", html_escape(segs[depth - 1])));
             lines.push("<DL><p>".into());
             opens += 1;
         }
@@ -3923,8 +3988,8 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
             for b in items {
                 lines.push(format!(
                     "<DT><A HREF=\"{}\">{}</A>",
-                    csv_cell(&b.url),
-                    csv_cell(&b.title)
+                    html_escape(&b.url),
+                    html_escape(&b.title)
                 ));
             }
         }
@@ -3938,8 +4003,8 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
         for b in items {
             lines.push(format!(
                 "<DT><A HREF=\"{}\">{}</A>",
-                csv_cell(&b.url),
-                csv_cell(&b.title)
+                html_escape(&b.url),
+                html_escape(&b.title)
             ));
         }
     }
@@ -3964,7 +4029,7 @@ fn export_passwords_csv(app: AppHandle) -> Result<String, String> {
     for r in records {
         let password = pw_unprotect(&r.id, &r.blob).unwrap_or_default();
         lines.push([
-            csv_cell(&r.site),
+            csv_cell(if r.note.trim().is_empty() { &r.site } else { r.note.trim() }),
             csv_cell(&r.site),
             csv_cell(&r.username),
             csv_cell(&password),
@@ -4316,7 +4381,7 @@ fn toggle_translate(app: AppHandle, id: String, to: Option<String>) {
 /// 从 Chrome / Edge 的 Bookmarks JSON（或 Netscape HTML 文件）导入书签。
 /// source: "chrome" | "edge" | "html"；html 需要传 path。
 #[tauri::command]
-fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Result<usize, String> {
+fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Result<serde_json::Value, String> {
     let found: Vec<Bookmark> = match source.as_str() {
         "html" => {
             let p = path.ok_or("缺少文件路径")?;
@@ -4402,8 +4467,7 @@ fn import_bookmarks(app: AppHandle, source: String, path: Option<String>) -> Res
     drop(bookmarks);
     save_bookmarks(&state);
     push_state(&app);
-    // 返回新增数（含补全文件夹的更新数），让前端有反馈
-    Ok(added + updated)
+    Ok(serde_json::json!({ "added": added, "updated": updated }))
 }
 
 /// 递归收集 Chrome Bookmarks JSON 里 type=url 的节点，保留文件夹路径。
@@ -7366,6 +7430,7 @@ fn desktop_run() {
         // 第二次启动时把已有窗口提到前台，然后本进程退出。
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             use tauri::Manager;
+            app.state::<AppState>().find_query.lock().unwrap_or_else(|e| e.into_inner()).clear();
             if let Some(w) = app.get_window("main") {
                 let _ = w.unminimize();
                 let _ = w.show();
@@ -8058,6 +8123,21 @@ mod encoding_tests {
         let s = read_json_text(&f).unwrap();
         assert!(serde_json::from_str::<serde_json::Value>(&s).is_ok(), "BOM 文件应可解析: {:?}", s);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn csv_cell_guards_formulas_and_escapes_quotes() {
+        assert_eq!(csv_cell("=SUM(A1:A2)"), "'=SUM(A1:A2)");
+        assert_eq!(csv_cell("@cmd"), "'@cmd");
+        assert_eq!(csv_cell("+123"), "'+123");
+        assert_eq!(csv_cell("-123"), "'-123");
+        assert_eq!(csv_cell("a,b"), "\"a,b\"");
+        assert_eq!(csv_cell("a\"b"), "\"a\"\"b\"");
+    }
+
+    #[test]
+    fn html_escape_guards_bookmark_fields() {
+        assert_eq!(html_escape("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&quot;e&#39;f");
     }
 
     #[test]

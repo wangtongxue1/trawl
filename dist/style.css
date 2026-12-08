@@ -600,49 +600,5 @@ button { font-family: inherit; }
 /* 下载提示：允许点击打开下载面板 */
 #chrome-toast.dl-toast { pointer-events: auto; cursor: pointer; }
 
-/* ==================== Chrome 式下载气泡 ==================== */
-#dl-bubble {
-  position: fixed; top: 44px; right: 12px; width: 380px; max-height: 70vh;
-  display: flex; flex-direction: column; overflow: hidden; z-index: 2147483000;
-  background: var(--panel, #fff); color: var(--text, #1f2329);
-  border: 1px solid var(--border, #e5e7eb); border-radius: 12px;
-  box-shadow: 0 12px 40px rgba(0,0,0,.20);
-}
-#dl-bubble.hidden { display: none; }
-#dl-bubble .dlb-head {
-  height: 42px; flex-shrink: 0;
-  display: flex; align-items: center; gap: 8px; padding: 6px 13px;
-  border-bottom: 1px solid var(--border, #eef0f2); font-size: 13px;
-  box-sizing: border-box;
-}
-#dl-bubble .dlb-head strong { font-size: 14px; margin-right: auto; }
-#dl-bubble .dlb-head button {
-  border: 0; background: transparent; color: var(--text-2, #667085);
-  font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: 6px;
-}
-#dl-bubble .dlb-head button:hover { background: var(--chrome-hover, #f3f5f9); }
-#dl-bubble .dlb-head #dlb-close { font-size: 18px; line-height: 1; padding: 2px 7px; }
-#dlb-list { flex: 1; min-height: 0; max-height: calc(70vh - 42px); overflow-y: auto; padding: 6px; }
-#dlb-list .dlb-empty { padding: 28px 12px; text-align: center; color: var(--text-3, #98a2b3); font-size: 12px; }
-#dlb-list .dlb-item {
-  display: grid; grid-template-columns: 30px 1fr; gap: 9px; padding: 9px 8px;
-  border-radius: 9px; align-items: center;
-}
-#dlb-list .dlb-item:hover { background: var(--chrome-hover, #f3f5f9); }
-#dlb-list .dlb-ico {
-  width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center;
-  background: var(--field, #f2f4f7); color: var(--text-2, #667085); font-size: 14px; font-weight: 700;
-}
-#dlb-list .dlb-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#dlb-list .dlb-meta { font-size: 11px; color: var(--text-3, #98a2b3); margin-top: 2px; }
-#dlb-list .dlb-bar { height: 3px; background: var(--border, #e5e7eb); border-radius: 99px; margin-top: 5px; overflow: hidden; }
-#dlb-list .dlb-bar i { display: block; height: 100%; background: var(--accent, #10b981); width: 0; }
-#dlb-list .dlb-actions { display: flex; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
-#dlb-list .dlb-actions button {
-  border: 1px solid var(--border, #e5e7eb); background: var(--panel, #fff); color: var(--text-2, #667085);
-  border-radius: 6px; font-size: 11px; padding: 3px 7px; cursor: pointer;
-}
-#dlb-list .dlb-actions button:hover { background: var(--chrome-hover, #f3f5f9); }
-
 /* 无障碍：键盘焦点可见 */
 :focus-visible { outline: 2px solid var(--accent-deep, #0b8f66); outline-offset: 1px; }

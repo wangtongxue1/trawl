@@ -678,6 +678,7 @@ function render() {
   // HTTPS 显示锁，HTTP / 内部页显示不带锁的地球图标；形状差异让色觉障碍也能分辨
   const schemeUse = addrScheme.querySelector('use');
   if (schemeUse) schemeUse.setAttribute('href', https ? '#i-lock' : '#i-globe');
+  addrScheme.title = active ? '查看站点信息' : '';
 
   // 收藏星标
   $('#btn-star').classList.toggle('active', active ? isBookmarked(active.url) : false);
@@ -1226,6 +1227,7 @@ document.addEventListener('click', (e) => {
   closeDlBubble();
 });
 $('#btn-more').onclick = openMoreMenu;
+addrScheme.onclick = () => invoke('ui_action', { what: 'site' });
 $('#win-min').onclick = () => invoke('win_minimize');
 $('#win-max').onclick = () => invoke('win_toggle_maximize');
 $('#win-close').onclick = () => invoke('win_close');

@@ -191,6 +191,17 @@ button, input { font-family: inherit; }
 .bm-list .row .url { max-width: none; flex: 1; direction: ltr; text-align: left; }
 
 /* 页内查找条 */
+#site-info-head { padding: 14px 16px 10px; border-bottom: 1px solid var(--divider); }
+.site-info-host { font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.site-info-badge { display: inline-block; margin-top: 6px; border-radius: 999px; padding: 3px 9px; font-size: 11px; }
+.site-info-badge.ok { background: var(--accent); color: #fff; }
+.site-info-badge.bad { background: var(--danger); color: #fff; }
+.site-info-row { padding: 10px 16px; border-bottom: 1px solid var(--divider); }
+.site-info-row .k { color: var(--text-dim); font-size: 11px; margin-bottom: 3px; }
+.site-info-row .v { font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.site-info-actions { display: flex; gap: 8px; padding: 14px 16px; }
+
+/* 页内查找条 */
 #findbar {
   width: 100%; height: 100%;
   display: flex; align-items: center; gap: 6px;
@@ -443,6 +454,79 @@ function openFind() {
 }
 
 /* ==================== 历史 / 书签 / 下载 ==================== */
+
+async function openSiteInfo() {
+  await loadState(true);
+  const active = (st.tabs || []).find(t => t.id === st.activeTab);
+  showPanel('站点信息');
+  const body = $('#panel-body');
+  if (!active) {
+    body.innerHTML = '<div class="empty">当前没有打开的页面</div>';
+    return;
+  }
+  let host = '';
+  let protocol = '';
+  let secure = false;
+  try {
+    const u = new URL(active.url);
+    host = u.hostname;
+    protocol = u.protocol.replace(':', '');
+    secure = u.protocol === 'https:';
+  } catch {
+    host = active.url || '内置页面';
+    protocol = active.url.startsWith('trawl://') ? 'trawl' : '未知';
+  }
+  const badgeClass = secure ? 'ok' : 'bad';
+  const badgeText = secure ? '连接安全' : (protocol === 'http' ? '连接不安全' : '内置页面');
+  body.innerHTML = '';
+  const head = document.createElement('div');
+  head.className = 'site-info-head';
+  head.innerHTML = '<div class="site-info-host"></div><div class="site-info-badge"></div>';
+  head.querySelector('.site-info-host').textContent = host;
+  const badge = head.querySelector('.site-info-badge');
+  badge.className = 'site-info-badge ' + badgeClass;
+  badge.textContent = badgeText;
+  body.appendChild(head);
+
+  const rows = [
+    ['协议', protocol.toUpperCase()],
+    ['完整地址', active.url],
+    ['页面标题', active.title || '（未加载）'],
+  ];
+  if (!secure && protocol === 'http') {
+    rows.push(['安全提示', '此网站使用 HTTP，数据未加密，不建议输入密码或付款信息。']);
+  }
+  for (const [k, v] of rows) {
+    const row = document.createElement('div');
+    row.className = 'site-info-row';
+    const label = document.createElement('div');
+    label.className = 'k'; label.textContent = k;
+    const value = document.createElement('div');
+    value.className = 'v'; value.textContent = v;
+    row.append(label, value);
+    body.appendChild(row);
+  }
+
+  const actions = document.createElement('div');
+  actions.className = 'site-info-actions';
+  const copyBtn = document.createElement('button');
+  copyBtn.className = 'btn';
+  copyBtn.textContent = '复制网址';
+  copyBtn.onclick = async () => {
+    try { await navigator.clipboard.writeText(active.url); toast('已复制网址'); }
+    catch { toast('复制失败'); }
+  };
+  const bookmarkBtn = document.createElement('button');
+  bookmarkBtn.className = 'btn primary';
+  bookmarkBtn.textContent = '收藏此页';
+  bookmarkBtn.onclick = async () => {
+    await invoke('toggle_bookmark', { url: active.url, title: active.title || '' }).catch(() => {});
+    toast('已更新收藏');
+    closeOverlay();
+  };
+  actions.append(copyBtn, bookmarkBtn);
+  body.appendChild(actions);
+}
 
 function row(title, sub, onClick, extra) {
   const el = document.createElement('div');
@@ -1287,6 +1371,7 @@ async function openPalette() {
 
 (async () => {
   if (action === 'find') openFind();
+  else if (action === 'site') await openSiteInfo();
   else if (action === 'history') await openHistory();
   else if (action === 'bookmarks') await openBookmarks();
   else if (action === 'downloads') await openDownloads();

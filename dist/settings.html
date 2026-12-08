@@ -1610,7 +1610,7 @@ document.getElementById('btn-export-backup').onclick = async () => {
   try {
     const mode = await askBox({
       title: '备份范围',
-      msg: '默认导出历史、书签、设置和下载记录，不包含密码。\n请输入 1 或 2 后点确定：\n1 = 不含密码（推荐）\n2 = 包含密码（需本机验证）',
+      msg: '默认导出历史、书签、设置和下载记录，不包含密码。\n请输入 1 或 2 后点确定：\n1 = 不含密码（推荐）\n2 = 包含密码（需本机验证；仅本机同账户可恢复）',
       input: true,
       value: '1',
       okText: '确定',
@@ -1619,6 +1619,7 @@ document.getElementById('btn-export-backup').onclick = async () => {
     const choice = String(mode).trim();
     if (choice !== '1' && choice !== '2') { backupNotice('已取消导出'); return; }
     const includePasswords = choice === '2';
+    let session = null;
     if (includePasswords === true) {
       let status = 'denied';
       try { status = await window.__TAURI__.core.invoke('verify_user_consent'); }
@@ -1626,24 +1627,31 @@ document.getElementById('btn-export-backup').onclick = async () => {
       if (status === 'denied') { backupNotice('已取消验证'); return; }
       if (status === 'not_available') {
         const ok = await confirmBox(
-          '这台电脑没有启用 Windows Hello / Touch ID。仍要继续把密码写入备份文件吗？',
+          '这台电脑没有启用 Windows Hello / Touch ID。仍要继续把密码写入备份文件吗？备份中的密码仅本机同账户可恢复。',
           '本机验证不可用',
           '继续导出'
         );
         if (!ok) { backupNotice('已取消导出'); return; }
-        await window.__TAURI__.core.invoke('pw_confirm_insecure');
+        session = await window.__TAURI__.core.invoke('pw_confirm_insecure', { purpose: 'BACKUP' });
+      } else {
+        session = await window.__TAURI__.core.invoke('pw_session', { purpose: 'BACKUP' }).catch(() => {
+          backupNotice('需要重新验证本机身份后才能导出密码');
+          return null;
+        });
+        if (!session) return;
       }
     }
     const path = await window.__TAURI__.core.invoke('export_backup', {
       includePasswords: includePasswords === true,
+      session,
     });
     if (!path) { backupNotice('导出失败'); return; }
     // 只显示文件名，完整路径太长会撑破这一行
     const name = String(path).split(/[\\/]/).pop() || String(path);
-    backupNotice('已导出到下载目录：' + name + (includePasswords === true ? '（含密码）' : '（不含密码）'));
+    backupNotice('已导出到下载目录：' + name + (includePasswords === true ? '（含密码；仅本机同账户可恢复）' : '（不含密码）'));
   } catch (e) {
     report('export_backup error: ' + e);
-    backupNotice('导出失败');
+    backupNotice('导出失败：' + String(e && e.message || e) + '；可另选下载位置后重试');
   } finally {
     btn.disabled = false;
   }
@@ -1666,21 +1674,28 @@ document.getElementById('btn-export-passwords-csv').onclick = async () => {
   btn.disabled = true;
   try {
     let status = 'denied';
+    let session = '';
     try { status = await window.__TAURI__.core.invoke('verify_user_consent'); }
     catch { status = 'not_available'; }
     if (status === 'denied') { backupNotice('已取消验证'); return; }
     if (status === 'not_available') {
       const ok = await confirmBox('这台电脑没有启用 Windows Hello / Touch ID。仍要继续把密码写入 CSV 文件吗？', '本机验证不可用', '继续导出');
       if (!ok) { backupNotice('已取消导出'); return; }
-      await window.__TAURI__.core.invoke('pw_confirm_insecure');
+      session = await window.__TAURI__.core.invoke('pw_confirm_insecure', { purpose: 'EXPORT' });
+    } else {
+      session = await window.__TAURI__.core.invoke('pw_session', { purpose: 'EXPORT' }).catch((err) => {
+        backupNotice('需要重新验证本机身份：' + String(err && err.message || err));
+        return '';
+      });
+      if (!session) return;
     }
-    const path = await window.__TAURI__.core.invoke('export_passwords_csv');
+    const path = await window.__TAURI__.core.invoke('export_passwords_csv', { session });
     if (!path) { backupNotice('导出密码失败'); return; }
     const name = String(path).split(/[\\/]/).pop() || String(path);
     backupNotice('已导出密码 CSV：' + name + '（请妥善保管）');
   } catch (e) {
     report('export_passwords_csv error: ' + e);
-    backupNotice('导出密码失败：' + String(e && e.message || e));
+    backupNotice('导出密码失败：' + String(e && e.message || e) + '；可另选位置后重试');
   } finally { btn.disabled = false; }
 };
 document.getElementById('btn-import-backup').onclick = async () => {
@@ -1885,17 +1900,36 @@ async function renderPwList() {
     const passEl = row.querySelector('.pw-pass');
     const showBtn = row.querySelector('.pw-show');
     let shown = false;
+    let hideTimer = null;
+    const hidePlain = () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      shown = false;
+      passEl.textContent = '••••••••';
+      showBtn.textContent = '显示';
+    };
     // 按 Edge 默认体验：本机界面直接查看明文，不做额外身份验证
     showBtn.onclick = async () => {
       if (shown) {
-        shown = false;
-        passEl.textContent = '••••••••';
-        showBtn.textContent = '显示';
+        hidePlain();
         return;
       }
-      // 按用户要求不做本机身份验证，直接取明文（列表本身不含密码）
+      // 本机验证通过后按用途签发一次性令牌；明文只显示 20 秒。
       let plain;
-      try { plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id }); }
+      try {
+        let status = 'denied';
+        try { status = await window.__TAURI__.core.invoke('verify_user_consent'); }
+        catch { status = 'not_available'; }
+        if (status === 'denied') { showBtn.textContent = '已取消'; setTimeout(() => { showBtn.textContent = '显示'; }, 1800); return; }
+        let session;
+        if (status === 'not_available') {
+          const ok = await confirmBox('这台电脑没有启用 Windows Hello / Touch ID。仍要继续查看密码吗？', '本机验证不可用', '继续查看');
+          if (!ok) return;
+          session = await window.__TAURI__.core.invoke('pw_confirm_insecure', { purpose: 'VIEW' });
+        } else {
+          session = await window.__TAURI__.core.invoke('pw_session', { purpose: 'VIEW' });
+        }
+        plain = await window.__TAURI__.core.invoke('pw_reveal', { id: it.id, session });
+      }
       catch (err) {
         showBtn.textContent = '读取失败';
         report('pw_reveal 失败: ' + String(err));
@@ -1905,6 +1939,7 @@ async function renderPwList() {
       shown = true;
       passEl.textContent = plain || '';
       showBtn.textContent = '隐藏';
+      hideTimer = setTimeout(hidePlain, 20000);
     };
     row.querySelector('.pw-del').onclick = async () => {
       // 删除密码是破坏性操作：二次确认 + 成功/失败反馈（P1-7）

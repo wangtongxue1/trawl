@@ -717,6 +717,12 @@
           "markdownDescription": "Enables the pw_import_csv command without any pre-configured scope."
         },
         {
+          "description": "Enables the pw_import_csv_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-import-csv-preview",
+          "markdownDescription": "Enables the pw_import_csv_preview command without any pre-configured scope."
+        },
+        {
           "description": "Enables the pw_list command without any pre-configured scope.",
           "type": "string",
           "const": "allow-pw-list",
@@ -745,6 +751,12 @@
           "type": "string",
           "const": "allow-pw-reveal",
           "markdownDescription": "Enables the pw_reveal command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the pw_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-pw-session",
+          "markdownDescription": "Enables the pw_session command without any pre-configured scope."
         },
         {
           "description": "Enables the pw_update command without any pre-configured scope.",
@@ -1533,6 +1545,12 @@
           "markdownDescription": "Denies the pw_import_csv command without any pre-configured scope."
         },
         {
+          "description": "Denies the pw_import_csv_preview command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-import-csv-preview",
+          "markdownDescription": "Denies the pw_import_csv_preview command without any pre-configured scope."
+        },
+        {
           "description": "Denies the pw_list command without any pre-configured scope.",
           "type": "string",
           "const": "deny-pw-list",
@@ -1561,6 +1579,12 @@
           "type": "string",
           "const": "deny-pw-reveal",
           "markdownDescription": "Denies the pw_reveal command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the pw_session command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-pw-session",
+          "markdownDescription": "Denies the pw_session command without any pre-configured scope."
         },
         {
           "description": "Denies the pw_update command without any pre-configured scope.",

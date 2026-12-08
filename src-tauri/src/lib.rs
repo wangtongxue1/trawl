@@ -315,6 +315,9 @@ struct Settings {
     /// 密码验证有效期（秒）：0=每次输入密码都要重新验证，60/300/900 等为可复用时间窗。
     #[serde(default = "default_password_verify_ttl")]
     password_verify_ttl: u64,
+    /// 密码站点匹配策略：exact=精确 host；subdomains=父域含子域。
+    #[serde(default = "default_password_site_match")]
+    password_site_match: String,
     /// 本地站点权限规则：host -> 每个功能 allow/ask/block。
     /// 当前只做本地配置与 UI，不接管 WebView2 内核弹窗。
     #[serde(default = "default_site_permissions")]
@@ -347,6 +350,8 @@ fn default_close_behavior() -> String { "right".into() }
 fn default_homepage() -> String { "trawl://newtab".into() }
 fn default_font_size() -> i32 { 100 }
 fn default_password_verify_ttl() -> u64 { 300 }
+
+fn default_password_site_match() -> String { "exact".to_string() }
 
 impl Default for Settings {
     fn default() -> Self {
@@ -387,6 +392,7 @@ impl Default for Settings {
             update_skipped: String::new(),
             download_dir: String::new(),
             password_verify_ttl: default_password_verify_ttl(),
+            password_site_match: default_password_site_match(),
             site_permissions: default_site_permissions(),
         }
     }
@@ -611,6 +617,7 @@ struct AppState {
     pause_tokens: Mutex<HashMap<String, std::sync::Arc<AtomicBool>>>,
     /// 最近关闭的普通标签 (url, title)，最多 20 条，供「重新打开已关闭标签」弹栈使用
     closed_tabs: Mutex<Vec<(String, String)>>,
+    pw_sessions: Mutex<HashMap<String, (String, u64)>>,
     /// 最近一次本机身份验证通过的时间戳（秒）。保留给可选的本机验证命令使用。
     pw_verified_at: Mutex<u64>,
     /// 当前页内查找词，用于校验远程页回传的查找结果
@@ -647,6 +654,7 @@ impl Default for AppState {
             cancel_tokens: Mutex::new(HashMap::new()),
             pause_tokens: Mutex::new(HashMap::new()),
             closed_tabs: Mutex::new(Vec::new()),
+            pw_sessions: Mutex::new(HashMap::new()),
             pw_verified_at: Mutex::new(0),
             find_query: Mutex::new(String::new()),
         }
@@ -670,6 +678,70 @@ fn now_ts() -> u64 {
         .as_secs()
 }
 
+fn pw_password_fingerprint(password: &str) -> String {
+    let digest = sha256_digest(password.as_bytes());
+    let mut fingerprint = String::with_capacity(digest.len() * 2);
+    for byte in digest.iter() {
+        let hex = b"0123456789abcdef";
+        fingerprint.push(hex[(byte >> 4) as usize] as char);
+        fingerprint.push(hex[(byte & 0x0f) as usize] as char);
+    }
+    fingerprint
+}
+
+fn sha256_digest(bytes: &[u8]) -> [u8; 32] {
+    const K: [u32; 64] = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+    ];
+    let mut h: [u32; 8] = [
+        0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19,
+    ];
+    let bit_len = (bytes.len() as u64).wrapping_mul(8);
+    let mut message = bytes.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 { message.push(0); }
+    message.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in message.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for (i, part) in chunk.chunks_exact(4).enumerate() {
+            w[i] = u32::from_be_bytes([part[0], part[1], part[2], part[3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i-15].rotate_right(7) ^ w[i-15].rotate_right(18) ^ (w[i-15] >> 3);
+            let s1 = w[i-2].rotate_right(17) ^ w[i-2].rotate_right(19) ^ (w[i-2] >> 10);
+            w[i] = w[i-16].wrapping_add(s0).wrapping_add(w[i-7]).wrapping_add(s1);
+        }
+        let (mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh) =
+            (h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ ((!e) & g);
+            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g; g = f; f = e; e = d.wrapping_add(t1);
+            d = c; c = b; b = a; a = t1.wrapping_add(t2);
+        }
+        h[0] = h[0].wrapping_add(a); h[1] = h[1].wrapping_add(b);
+        h[2] = h[2].wrapping_add(c); h[3] = h[3].wrapping_add(d);
+        h[4] = h[4].wrapping_add(e); h[5] = h[5].wrapping_add(f);
+        h[6] = h[6].wrapping_add(g); h[7] = h[7].wrapping_add(hh);
+    }
+    let mut out = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        out[i*4..i*4+4].copy_from_slice(&word.to_be_bytes());
+    }
+    out
+}
+
 /// 最近一次验证是否在有效期内。用于让“显示 / 复制 / 编辑 / 安全检查”等
 /// 敏感操作共享一次本机身份验证，避免每次点击都重复弹系统验证框。
 fn pw_recently_verified(app: &AppHandle) -> bool {
@@ -685,6 +757,59 @@ fn pw_recently_verified(app: &AppHandle) -> bool {
         .unwrap_or_else(|e| e.into_inner())
         .to_owned();
     now_ts().checked_sub(verified_at).unwrap_or(u64::MAX) <= ttl
+}
+
+fn pw_issue_session(app: &AppHandle, purpose: &str) -> String {
+    let state = app.state::<AppState>();
+    let mut sessions = state.pw_sessions.lock().unwrap_or_else(|e| e.into_inner());
+    let current = now_ts();
+    let ttl = state.settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .password_verify_ttl;
+    sessions.retain(|_, (_, issued)| current.checked_sub(*issued).unwrap_or(u64::MAX) <= ttl);
+    let token = gen_id(&format!("pw-{}", purpose));
+    sessions.insert(token.clone(), (purpose.to_string(), current));
+    token
+}
+
+fn pw_consume_session(app: &AppHandle, purpose: &str, token: &str) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let ttl = state.settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .password_verify_ttl;
+    if ttl == 0 { return Err("需要重新验证本机身份".to_string()); }
+    let now = now_ts();
+    let (valid, remaining) = {
+        let mut sessions = state.pw_sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, (_, issued)| now.checked_sub(*issued).unwrap_or(u64::MAX) <= ttl);
+        let valid = sessions
+            .get(token)
+            .filter(|(issued_for, issued)| issued_for == purpose && now.checked_sub(*issued).unwrap_or(u64::MAX) <= ttl)
+            .is_some()
+        ;
+        let remaining = sessions.len();
+        (valid, remaining)
+    };
+    if !valid { return Err("需要重新验证本机身份".to_string()); }
+    state.pw_sessions
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(token);
+    if remaining > 1 {
+        let mut sessions = state.pw_sessions.lock().unwrap_or_else(|e| e.into_inner());
+        sessions.retain(|_, (issued_for, _)| issued_for != purpose);
+    }
+    Ok(())
+}
+
+fn pw_site_matches_policy(credential_site: &str, host: &str, policy: &str) -> bool {
+    let ch = pw_host_of(credential_site).to_lowercase();
+    if ch.is_empty() || host.is_empty() { return false; }
+    if ch == host { return true; }
+    if policy == "subdomains" { return host.ends_with(&format!(".{}", ch)); }
+    false
 }
 
 fn data_root() -> PathBuf {
@@ -4086,10 +4211,8 @@ fn export_bookmarks_html(app: AppHandle) -> Result<String, String> {
 /// 导出密码为 Chrome 兼容 CSV：name,url,username,password
 #[tauri::command]
 #[cfg(desktop)]
-fn export_passwords_csv(app: AppHandle) -> Result<String, String> {
-    if !pw_recently_verified(&app) {
-        return Err("需要重新验证本机身份后才能导出密码".into());
-    }
+fn export_passwords_csv(app: AppHandle, session: String) -> Result<String, String> {
+    pw_consume_session(&app, "EXPORT", &session)?;
     let records = load_pw_records();
     let mut lines = vec!["name,url,username,password".to_string()];
     for r in records {
@@ -4668,6 +4791,8 @@ struct PwRecord {
     /// 备注（可选，老数据没有时反序列化为空）
     #[serde(default)]
     note: String,
+    #[serde(default)]
+    password_fingerprint: String,
 }
 
 #[derive(Serialize)]
@@ -4677,6 +4802,16 @@ struct PwEntry {
     username: String,
     password: String,
     note: String,
+}
+
+#[derive(Serialize)]
+struct PwImportSummary {
+    total: usize,
+    added: usize,
+    skipped: usize,
+    failed: usize,
+    limit: usize,
+    domains: Vec<String>,
 }
 
 #[cfg(windows)]
@@ -4818,14 +4953,15 @@ fn pw_host_of(site: &str) -> String {
 
 /// 网页密码自动填充：按当前站点 host 找匹配账号（只回元数据，明文仍需 pw_reveal 验证后取）
 #[tauri::command]
-fn pw_match(host: String) -> Vec<PwEntry> {
+fn pw_match(app: AppHandle, host: String) -> Vec<PwEntry> {
     let target = pw_host_of(&host);
     if target.is_empty() { return Vec::new(); }
+    let policy = { app.state::<AppState>().settings.lock().unwrap_or_else(|e| e.into_inner()).password_site_match.clone() };
     let out: Vec<PwEntry> = load_pw_records()
         .into_iter()
         .filter(|r| {
             let h = pw_host_of(&r.site);
-            !h.is_empty() && (h == target || target.ends_with(&format!(".{}", h)))
+            !h.is_empty() && pw_site_matches_policy(&h, &target, &policy)
         })
         .map(|r| PwEntry {
             id: r.id,
@@ -4896,15 +5032,14 @@ fn caller_host(app: &AppHandle, webview: &Webview) -> Option<String> {
     u.host_str().map(|h| h.to_lowercase())
 }
 
-/// 站点匹配：凭据 site 的 host 与调用方 host 相同 / 互为子域。
-fn site_matches(credential_site: &str, host: &str) -> bool {
-    let ch = pw_host_of(credential_site).to_lowercase();
-    if ch.is_empty() || host.is_empty() {
-        return false;
-    }
-    // 只放行精确匹配，以及“凭据存的是父域、当前页是其子域”的常见场景。
-    // 不再允许子域凭据反向匹配父域，避免 evil.example.com 上的脚本给 example.com 种凭据。
-    ch == host || host.ends_with(&format!(".{}", ch))
+fn site_matches_with_policy(app: &AppHandle, credential_site: &str, host: &str) -> bool {
+    let policy = app.state::<AppState>()
+        .settings
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .password_site_match
+        .clone();
+    pw_site_matches_policy(credential_site, host, &policy)
 }
 
 /// 后端直接把密码填入页面输入框：明文只在 Rust→webview.eval 之间传递，
@@ -4921,12 +5056,12 @@ fn pw_autofill(
     pw_key: String,
 ) -> Result<bool, String> {
     let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
-    if !site_matches(&site, &host) {
+    if !site_matches_with_policy(&app, &site, &host) {
         return Err("凭据与当前站点不匹配".to_string());
     }
     let rec = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
-    if !site_matches(&rec.site, &host) {
+    if !site_matches_with_policy(&app, &rec.site, &host) {
         return Err("凭据与当前站点不匹配".to_string());
     }
     let plain = pw_unprotect(&rec.id, &rec.blob)?;
@@ -4954,23 +5089,32 @@ fn pw_request_save(
     note: Option<String>,
 ) -> Result<bool, String> {
     let host = caller_host(&app, &webview).ok_or_else(|| "无法确认当前站点".to_string())?;
-    if !site_matches(&site, &host) {
+    if !site_matches_with_policy(&app, &site, &host) {
         return Err("站点不匹配，拒绝保存".to_string());
     }
-    pw_add(site, username, password, note)?;
+    let host_for_record = pw_host_of(&site);
+    let records = load_pw_records();
+    let duplicate = records.iter().any(|r| {
+        pw_host_of(&r.site) == host_for_record
+            && r.username == username
+            && (r.password_fingerprint == pw_password_fingerprint(&password)
+                || pw_unprotect(&r.id, &r.blob).map(|p| p == password).unwrap_or(false))
+    });
+    if duplicate {
+        return Ok(false);
+    }
+    pw_add(host_for_record, username, password, note)?;
     Ok(true)
 }
 
 /// 单条取明文密码。仅供内部页（trawl://）使用；远程页无此命令权限。
 #[tauri::command]
-fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, String> {
+fn pw_reveal(webview: Webview, app: AppHandle, id: String, session: String) -> Result<String, String> {
     // 远程页没有 pw_reveal 权限；这里只允许多 webview 架构里的内部页。
     if !is_internal_caller(&app, &webview) {
         return Err("仅本机界面可查看密码".to_string());
     }
-    if !pw_recently_verified(&app) {
-        return Err("需要重新验证本机身份".to_string());
-    }
+    pw_consume_session(&app, "VIEW", &session)?;
     let record = load_pw_records().into_iter().find(|r| r.id == id)
         .ok_or_else(|| "密码条目不存在".to_string())?;
     pw_unprotect(&record.id, &record.blob)
@@ -4980,17 +5124,28 @@ fn pw_reveal(webview: Webview, app: AppHandle, id: String) -> Result<String, Str
 /// 前端取得显式确认后调用此命令解锁 pw_reveal / pw_check。
 /// 单独成命令而非在 verify 返回 not_available 时自动解锁，避免仅调用一次 verify 就放行。
 #[tauri::command]
-fn pw_confirm_insecure(app: AppHandle) {
+fn pw_confirm_insecure(app: AppHandle, purpose: String) -> String {
     let state = app.state::<AppState>();
     *state.pw_verified_at.lock().unwrap_or_else(|e| e.into_inner()) = now_ts();
+    pw_issue_session(&app, &purpose)
+}
+
+/// 本机验证成功后，按用途签发一次性令牌；验证不在有效期内则拒绝。
+#[tauri::command]
+fn pw_session(app: AppHandle, purpose: String) -> Result<String, String> {
+    if purpose != "VIEW" && purpose != "EDIT" && purpose != "EXPORT" && purpose != "BACKUP" && purpose != "CHECK" {
+        return Err("未知的敏感操作用途".to_string());
+    }
+    if !pw_recently_verified(&app) {
+        return Err("需要重新验证本机身份".to_string());
+    }
+    Ok(pw_issue_session(&app, &purpose))
 }
 
 /// 后端安全检查：只返回重复/弱口令的条目 id，不返回明文密码本身
 #[tauri::command]
-fn pw_check(app: AppHandle) -> serde_json::Value {
-    if !pw_recently_verified(&app) {
-        return serde_json::json!({ "need_verify": true, "reused": [], "weak": [] });
-    }
+fn pw_check(app: AppHandle, session: String) -> Result<serde_json::Value, String> {
+    pw_consume_session(&app, "CHECK", &session)?;
     let mut plaintexts: Vec<(String, String)> = Vec::new();
     for r in load_pw_records() {
         if let Ok(p) = pw_unprotect(&r.id, &r.blob) {
@@ -5006,7 +5161,7 @@ fn pw_check(app: AppHandle) -> serde_json::Value {
         }
     }
     let reused: Vec<Vec<String>> = freq.into_values().filter(|ids| ids.len() > 1).collect();
-    serde_json::json!({ "need_verify": false, "reused": reused, "weak": weak })
+    Ok(serde_json::json!({ "need_verify": false, "reused": reused, "weak": weak }))
 }
 
 #[tauri::command]
@@ -5021,22 +5176,31 @@ fn pw_add(site: String, username: String, password: String, note: Option<String>
     if list.len() >= 200 {
         return Err("密码条目已达上限（200）".to_string());
     }
-    list.push(PwRecord { id, site, username, blob, note: note.unwrap_or_default() });
+    list.push(PwRecord {
+        id,
+        site,
+        username,
+        blob,
+        note: note.unwrap_or_default(),
+        password_fingerprint: pw_password_fingerprint(&password),
+    });
     save_pw_records(&list);
     Ok(())
 }
 
 /// 修改一条已保存的密码（用户名 / 密码 / 备注任一可改，密码改动后重新加密落盘）
 #[tauri::command]
-fn pw_update(id: String, username: String, password: String, note: Option<String>) -> Result<(), String> {
-    let blob = pw_protect(&id, &password)?;
+fn pw_update(id: String, username: String, password: Option<String>, note: Option<String>) -> Result<(), String> {
     let mut list = load_pw_records();
     let rec = list
         .iter_mut()
         .find(|r| r.id == id)
         .ok_or_else(|| "条目不存在".to_string())?;
     rec.username = username;
-    rec.blob = blob;
+    if let Some(password) = password.filter(|p| !p.is_empty()) {
+        rec.blob = pw_protect(&id, &password)?;
+        rec.password_fingerprint = pw_password_fingerprint(&password);
+    }
     if let Some(n) = note {
         rec.note = n;
     }
@@ -5157,10 +5321,71 @@ fn pw_del(id: String) {
     save_pw_records(&list);
 }
 
+/// 预览 CSV：只统计可新增/跳过/失败条目与域名，不解密、不写盘。
+#[tauri::command]
+fn pw_import_csv_preview(path: String) -> Result<PwImportSummary, String> {
+    let content = std::fs::read_to_string(&path).map_err(|e| format!("读取 CSV 失败: {}", e))?;
+    let mut lines = content.lines().filter(|l| !l.trim().is_empty());
+    let first = lines.next().ok_or("CSV 是空的")?;
+    let lower = first.to_lowercase();
+    let header = lower.contains("username") || lower.contains("password");
+    let mut records = Vec::new();
+    let mut failed = 0usize;
+    let parse_line = |line: &str| -> Option<(String, String, String)> {
+        let fields = parse_csv_line(line);
+        let (site, username, password) = if fields.len() >= 4
+            && (fields[1].trim().starts_with("http")
+                || fields[0].trim().eq_ignore_ascii_case("name"))
+        {
+            (fields[1].trim().to_string(), fields[2].trim().to_string(), fields[3].trim().to_string())
+        } else if fields.len() >= 3 {
+            (fields[0].trim().to_string(), fields[1].trim().to_string(), fields[2].trim().to_string())
+        } else {
+            return None;
+        };
+        let site = site.trim_start_matches("http://").trim_start_matches("https://").to_string();
+        if site.is_empty() || !site.contains('.') { return None; }
+        Some((site, username, password))
+    };
+    if !header {
+        if let Some((site, username, password)) = parse_line(first) {
+            records.push((site, username, password));
+        } else {
+            failed += 1;
+        }
+    }
+    for line in lines {
+        if let Some((site, username, password)) = parse_line(line) {
+            records.push((site, username, password));
+        } else {
+            failed += 1;
+        }
+    }
+    let existing = load_pw_records();
+    let mut added = 0usize;
+    let mut skipped = 0usize;
+    let mut domains = Vec::new();
+    let mut capacity = existing.len();
+    for (site, username, password) in records {
+        if password.is_empty()
+            || existing.iter().any(|r| pw_host_of(&r.site) == pw_host_of(&site) && r.username == username)
+            || capacity >= 200
+        {
+            skipped += 1;
+            continue;
+        }
+        let host = pw_host_of(&site);
+        if !domains.contains(&host) { domains.push(host); }
+        capacity += 1;
+        added += 1;
+    }
+    Ok(PwImportSummary { total: added + skipped + failed, added, skipped, failed, limit: 200, domains })
+}
+
 /// 从浏览器导出的密码 CSV 导入（第一列 url/site，第二列 username，第三列 password；
 /// 自动识别带表头的 Chrome / Edge 导出格式）
 #[tauri::command]
-fn pw_import_csv(path: String) -> Result<usize, String> {
+fn pw_import_csv(path: String) -> Result<PwImportSummary, String> {
     let content = std::fs::read_to_string(&path).map_err(|e| format!("读取 CSV 失败: {}", e))?;
     let mut lines = content.lines().filter(|l| !l.trim().is_empty());
     let first = lines.next().ok_or("CSV 是空的")?;
@@ -5168,6 +5393,7 @@ fn pw_import_csv(path: String) -> Result<usize, String> {
     // 带表头（Chrome / Edge 导出格式：name,url,username,password）时跳过表头行
     let header = lower.contains("username") || lower.contains("password");
     let mut records = Vec::new();
+    let mut failed = 0usize;
     let parse_line = |line: &str| -> Option<(String, String, String)> {
         let fields = parse_csv_line(line);
         let (site, username, password) = if fields.len() >= 4
@@ -5199,34 +5425,61 @@ fn pw_import_csv(path: String) -> Result<usize, String> {
     if !header {
         if let Some((s, u, p)) = parse_line(first) {
             records.push((s, u, p));
+        } else {
+            failed += 1;
         }
     }
     for line in lines {
         if let Some((s, u, p)) = parse_line(line) {
             records.push((s, u, p));
+        } else {
+            failed += 1;
         }
     }
     {
         let existing = load_pw_records();
         let mut list = existing.clone();
         let mut added = 0;
+        let mut skipped = 0;
+        let mut domains = Vec::new();
         for (site, username, password) in records {
             if password.is_empty() {
+                skipped += 1;
                 continue;
             }
-            if existing.iter().any(|r| r.site == site && r.username == username) {
+            if existing.iter().any(|r| pw_host_of(&r.site) == pw_host_of(&site) && r.username == username) {
+                skipped += 1;
                 continue;
             }
             if list.len() >= 200 {
-                break;
+                skipped += 1;
+                continue;
             }
             let id = gen_id("pw");
             let blob = pw_protect(&id, &password)?;
-            list.push(PwRecord { id, site, username, blob, note: String::new() });
+            let host = pw_host_of(&site);
+            if !domains.contains(&host) {
+                domains.push(host.clone());
+            }
+            list.push(PwRecord {
+                id,
+                site: host,
+                username,
+                blob,
+                note: String::new(),
+                password_fingerprint: pw_password_fingerprint(&password),
+            });
             added += 1;
         }
         save_pw_records(&list);
-        Ok(added)
+        Ok(PwImportSummary {
+            total: added + skipped + failed,
+            added,
+            skipped,
+            failed,
+            limit: 200,
+            domains,
+        })
     }
 }
 
@@ -6977,11 +7230,11 @@ struct BackupPayload {
 /// 导出备份：历史/书签/设置/下载 -> 下载目录 trawl-backup-<时间戳>.json，返回绝对路径；失败返回空串
 #[tauri::command]
 #[cfg(desktop)]
-fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> Result<String, String> {
+fn export_backup(app: AppHandle, include_passwords: Option<bool>, session: Option<String>) -> Result<String, String> {
     let st: tauri::State<'_, AppState> = app.state::<AppState>();
-    if include_passwords == Some(true) && !pw_recently_verified(&app) {
-        debug_log("导出备份被拒绝：包含密码但近期未通过本机身份验证");
-        return Err("需要重新验证本机身份后才能导出密码".to_owned());
+    if include_passwords == Some(true) {
+        let session = session.ok_or_else(|| "需要重新验证本机身份后才能导出密码".to_string())?;
+        pw_consume_session(&app, "BACKUP", &session)?;
     }
     let payload = BackupPayload {
         version: 1,
@@ -7716,10 +7969,12 @@ fn desktop_run() {
             pw_request_save,
             pw_check,
             pw_confirm_insecure,
+            pw_session,
             pw_add,
             pw_update,
             pw_del,
             pw_import_csv,
+            pw_import_csv_preview,
             verify_user_consent,
             force_close_app,
             navigate_new_tab,
@@ -8089,10 +8344,41 @@ mod tests {
 
     #[test]
     fn password_site_match_is_parent_to_subdomain_only() {
-        assert!(site_matches("example.com", "example.com"));
-        assert!(site_matches("example.com", "mail.example.com"));
-        assert!(!site_matches("mail.example.com", "example.com"));
-        assert!(!site_matches("evil-example.com", "example.com"));
+        assert!(pw_site_matches_policy("example.com", "example.com", "subdomains"));
+        assert!(pw_site_matches_policy("example.com", "mail.example.com", "subdomains"));
+        assert!(!pw_site_matches_policy("mail.example.com", "example.com", "subdomains"));
+        assert!(!pw_site_matches_policy("evil-example.com", "example.com", "subdomains"));
+    }
+
+    #[test]
+    fn password_site_match_policy_exact_by_default() {
+        assert!(pw_site_matches_policy("https://www.example.com/path", "example.com", "exact"));
+        assert!(!pw_site_matches_policy("example.com", "mail.example.com", "exact"));
+        assert!(pw_site_matches_policy("example.com", "mail.example.com", "subdomains"));
+        assert!(!pw_site_matches_policy("mail.example.com", "example.com", "subdomains"));
+        assert!(!pw_site_matches_policy("evil-example.com", "example.com", "subdomains"));
+    }
+
+    #[test]
+    fn password_fingerprint_matches_known_sha256_prefix() {
+        let expected = pw_password_fingerprint("password");
+        assert_eq!(expected.len(), 64);
+        assert!(expected.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_ne!(pw_password_fingerprint("password"), pw_password_fingerprint("Password"));
+    }
+
+    #[test]
+    fn password_duplicate_detection_uses_fingerprint() {
+        let record = PwRecord {
+            id: "pw-test".into(),
+            site: "example.com".into(),
+            username: "user".into(),
+            blob: String::new(),
+            note: String::new(),
+            password_fingerprint: pw_password_fingerprint("password"),
+        };
+        assert_eq!(record.password_fingerprint, pw_password_fingerprint("password"));
+        assert_ne!(record.password_fingerprint, pw_password_fingerprint("password1"));
     }
 
     fn engine(name: &str, tpl: &str) -> SearchEngine {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pw-session"
+description = "Enables the pw_session command without any pre-configured scope."
+commands.allow = ["pw_session"]
+
+[[permission]]
+identifier = "deny-pw-session"
+description = "Denies the pw_session command without any pre-configured scope."
+commands.deny = ["pw_session"]

@@ -907,7 +907,7 @@ document.addEventListener('contextmenu', (e) => {
 const openFindbar = () => invoke('ui_action', { what: 'find' });
 const openHistory = () => invoke('ui_action', { what: 'history' });
 const openBookmarks = () => invoke('ui_action', { what: 'bookmarks' });
-const openDownloads = () => invoke('ui_action', { what: 'downloads' });
+const openDownloads = () => invoke('ui_action', { what: 'download-bubble' });
 
 /* ---- Chrome 式下载气泡 ---- */
 let dlBubbleTimer = null;
@@ -1214,9 +1214,7 @@ $('#btn-translate').onclick = openTranslateMenu;
 $('#btn-history').onclick = openHistory;
 $('#btn-dl').onclick = (e) => {
   e.stopPropagation();
-  const b = $('#dl-bubble');
-  if (b && !b.classList.contains('hidden')) closeDlBubble();
-  else openDlBubble();
+  openDownloads();
 };
 $('#dlb-close').onclick = closeDlBubble;
 $('#dlb-all').onclick = () => { closeDlBubble(); openDownloads(); };
@@ -1371,8 +1369,8 @@ function chromeToast(msg) {
 listen('ext-toast', (ev) => chromeToast(String(ev.payload)));
 listen('tray-hint', () => chromeToast('元搜已缩到托盘；右键托盘图标可退出，或在设置中改为直接退出'));
 // 下载小提示：开始/完成/失败时在界面上方弹出，点击可打开下载面板
-// 后端下载开始时自动弹出下载气泡（Chrome 行为）
-listen('open-downloads', () => openDlBubble());
+// 后端下载开始时自动弹出下载浮层（Chrome 行为）
+listen('open-downloads', () => openDownloads());
 listen('download-toast', (ev) => {
   const p = ev.payload || {};
   const name = p.name || '文件';
@@ -1385,7 +1383,7 @@ listen('download-toast', (ev) => {
   const el = $('#chrome-toast');
   if (el) {
     el.classList.add('dl-toast');
-    el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDlBubble(); };
+    el.onclick = () => { el.classList.remove('dl-toast'); el.onclick = null; openDownloads(); };
   }
 });
 
@@ -1519,7 +1517,7 @@ listen('shortcut', (ev) => {
   else if (what === 'tablist') invoke('open_tablist');
   else if (what === 'close_tab') { const a = activeTab(); if (a) invoke('close_tab_cmd', { id: a.id }); }
   else if (what === 'reload') invoke('nav_reload');
-  else if (what === 'downloads') openDownloads();
+  else if (what === 'downloads') invoke('ui_action', { what: 'downloads' });
   else if (what === 'bookmarks') openBookmarks();
   else if (what === 'zoom_in') invoke('zoom_page', { delta: 0.1 });
   else if (what === 'zoom_out') invoke('zoom_page', { delta: -0.1 });

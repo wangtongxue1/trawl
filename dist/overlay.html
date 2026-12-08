@@ -1290,6 +1290,50 @@ async function openDownloads() {
   }
 }
 
+async function openDownloadBubble() {
+  showPanel('下载');
+  const body = $('#panel-body');
+  if (!body) return;
+  body.innerHTML = '<div class="empty">正在读取下载记录…</div>';
+  let list = [];
+  try { list = await invoke('get_downloads') || []; } catch {}
+  $('#panel-count').textContent = list.length ? list.length + ' 项' : '';
+  body.innerHTML = '';
+  const recent = list.slice(-8).reverse();
+  if (!recent.length) {
+    body.innerHTML = '<div class="empty">还没有下载记录</div>';
+    return;
+  }
+  for (const d of recent) {
+    const name = (d.path || d.url || '').split(/[\\/]/).pop() || '下载文件';
+    const meta = d.state === 'done' ? '已完成'
+      : d.state === 'paused' ? '已暂停'
+      : d.state === 'failed' ? '失败'
+      : d.state === 'cancelled' ? '已取消'
+      : '下载中';
+    const el = document.createElement('div');
+    el.className = 'row';
+    el.innerHTML = '<div class="dl-main"><div class="title"></div><div class="meta"></div></div>';
+    el.querySelector('.title').textContent = name;
+    el.querySelector('.meta').textContent = meta;
+    el.onclick = async () => {
+      if (d.state === 'done' && d.path) {
+        try { await invoke('open_download_file', { path: d.path }); } catch {}
+        return;
+      }
+      closeOverlay();
+      await invoke('ui_action', { what: 'downloads' });
+    };
+    body.appendChild(el);
+  }
+  const all = document.createElement('button');
+  all.className = 'btn';
+  all.textContent = '查看所有下载';
+  all.style.cssText = 'margin:10px;width:calc(100% - 20px)';
+  all.onclick = async () => { closeOverlay(); await invoke('ui_action', { what: 'downloads' }); };
+  body.appendChild(all);
+}
+
 /* ==================== 命令面板 ==================== */
 
 function actions() {
@@ -1371,6 +1415,7 @@ async function openPalette() {
 
 (async () => {
   if (action === 'find') openFind();
+  else if (action === 'download-bubble') await openDownloadBubble();
   else if (action === 'site') await openSiteInfo();
   else if (action === 'history') await openHistory();
   else if (action === 'bookmarks') await openBookmarks();

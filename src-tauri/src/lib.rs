@@ -5089,6 +5089,11 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
             let ow = 386.0_f64.min(w - 24.0).max(240.0);
             (x + w - ow - 12.0, y + 10.0, ow, 54.0)
         }
+        "download-bubble" => {
+            let ow = 380.0_f64.min(w - 24.0).max(300.0);
+            let oh = 320.0_f64.min(h - 80.0).max(180.0);
+            (x + w - ow - 12.0, y + 48.0, ow, oh)
+        }
         "site" => {
             let ow = 420.0_f64.min(w - 48.0).max(320.0);
             (x + 120.0, y + 52.0, ow, 320.0_f64.min(h - 80.0).max(240.0))

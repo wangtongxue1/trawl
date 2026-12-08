@@ -239,6 +239,7 @@ button, input { font-family: inherit; }
 
 <div id="findbar" class="hidden">
   <input id="find-input" type="text" placeholder="在页面中查找…（Enter 下一处）">
+  <button id="find-prev" title="上一处（Shift+Enter）">↑</button>
   <button id="find-next">下一处</button>
   <button id="find-close">关闭</button>
 </div>
@@ -424,10 +425,19 @@ function openFind() {
   $('#findbar').classList.remove('hidden');
   const i = $('#find-input');
   i.focus();
-  const go = () => { const t = i.value.trim(); if (t) invoke('find_in_page', { text: t }).catch(() => {}); };
-  $('#find-next').onclick = go;
+  const go = (backwards) => {
+    const t = i.value.trim();
+    if (t) invoke('find_in_page', { text: t, backwards: !!backwards }).catch(() => {});
+  };
+  let timer = null;
+  i.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { i.value.trim() ? go(false) : invoke('find_in_page', { text: '', backwards: false }).catch(() => {}); }, 120);
+  };
+  $('#find-prev').onclick = () => go(true);
+  $('#find-next').onclick = () => go(false);
   i.onkeydown = (e) => {
-    if (e.key === 'Enter') go();
+    if (e.key === 'Enter') { e.preventDefault(); go(e.shiftKey); }
     if (e.key === 'Escape') closeOverlay();
   };
 }

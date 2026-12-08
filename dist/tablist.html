@@ -330,6 +330,16 @@ async function reload() {
 $('#q').oninput = () => { filter = $('#q').value; render(); };
 $('#q').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') close();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const cards = [...$('#grid').querySelectorAll('.card')];
+    if (!cards.length) return;
+    const cur = cards.indexOf(document.activeElement);
+    const next = e.key === 'ArrowDown'
+      ? (cur + 1 + cards.length) % cards.length
+      : (cur <= 0 ? cards.length - 1 : cur - 1);
+    e.preventDefault();
+    cards[next].focus();
+  }
   if (e.key === 'Enter') {
     const first = $('#grid .card:not(.plus)');
     if (first) first.click();
@@ -347,6 +357,17 @@ $('#close-all').onclick = async () => {
 };
 $('#new-tab').onclick = async () => { await invoke('new_tab').catch(() => {}); close(); };
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    const cards = [...$('#grid').querySelectorAll('.card')];
+    if (!cards.length) return;
+    const cur = cards.indexOf(document.activeElement);
+    if (cur < 0) return;
+    const next = e.key === 'ArrowDown'
+      ? (cur + 1 + cards.length) % cards.length
+      : (cur <= 0 ? cards.length - 1 : cur - 1);
+    e.preventDefault();
+    cards[next].focus();
+  }
   if (e.key !== 'Escape') return;
   // 确认框打开时 Esc 只关对话框（askConfirm 自带处理），不关面板
   if (document.getElementById('ask-confirm-mask')) { e.preventDefault(); return; }

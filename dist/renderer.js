@@ -1526,6 +1526,8 @@ listen('shortcut', (ev) => {
   else if (what === 'reopen_tab') reopenClosedTab();
   else if (what === 'fullscreen') toggleFullscreen();
   else if (what === 'devtools') toggleDevtools();
+  else if (what === 'incognito') invoke('open_standalone_window', { incognito: true });
+  else if (what === 'find_next') openFindbar();
 });
 
 // F11 真全屏切换：启动是最大化（保留任务栏），F11 进入全屏（隐藏任务栏+chrome 铺满），
@@ -1622,6 +1624,8 @@ document.addEventListener('keydown', (e) => {
   // 事件不会冒泡到这里，因此不会重复执行。
   if (modKey && !e.altKey && !otherMod) {
     if (e.shiftKey) {
+      if (e.key === 'N' || e.key === 'n') { invoke('open_standalone_window', { incognito: true }); e.preventDefault(); return; }
+      if (e.key === 'I' || e.key === 'i') { toggleDevtools(); e.preventDefault(); return; }
       if (e.key === 'Delete' || e.key === 'Del') { invoke('open_internal', { page: 'settings#privacy-clear' }); e.preventDefault(); return; }
       if (e.key === 'B' || e.key === 'b') { openBookmarks(); e.preventDefault(); return; }
       if (e.key === 'P' || e.key === 'p') { openPalette(); e.preventDefault(); return; }
@@ -1643,6 +1647,7 @@ document.addEventListener('keydown', (e) => {
       if (k === 'l') { address.focus(); beginEdit(true); e.preventDefault(); }
       if (k === 'k') { openPalette(); e.preventDefault(); }  // 与三处文案一致：Ctrl+K = 命令面板
       if (k === 'f') { openFindbar(); e.preventDefault(); }
+      if (k === 'g') { openFindbar(); e.preventDefault(); }
       if (k === 'h') { openHistory(); e.preventDefault(); }
       if (k === 'd') { toggleStar(); e.preventDefault(); }
       if (k === 'r') { invoke('nav_reload'); e.preventDefault(); }
@@ -1658,6 +1663,7 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.altKey && e.key === 'ArrowLeft') { goBack(); e.preventDefault(); }
   if (e.altKey && e.key === 'ArrowRight') { goForward(); e.preventDefault(); }
+  if (e.altKey && (e.key === 'd' || e.key === 'D')) { address.focus(); beginEdit(true); e.preventDefault(); }
 });
 
 window.addEventListener('resize', () => {

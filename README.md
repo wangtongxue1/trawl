@@ -29,12 +29,16 @@
 | 快捷键 | 功能 |
 |--------|------|
 | F11 / F12 | 全屏切换 / 开发者工具 |
+| Ctrl+Shift+I | 开发者工具（Chrome 习惯） |
 | Ctrl+T / W | 新建 / 关闭标签 |
+| Ctrl+Shift+N | 新建无痕窗口 |
 | Ctrl+Tab / Ctrl+Shift+Tab | 下一个 / 上一个标签 |
 | Ctrl+L / R | 聚焦地址栏 / 刷新 |
+| Alt+D | 聚焦地址栏（Chrome 习惯） |
 | Alt+← / → | 后退 / 前进 |
 | Ctrl+Shift+T / L | 恢复关闭标签 / 标签列表 |
 | Ctrl+Shift+, | 竖排 / 横排标签 |
+| Ctrl+F / Ctrl+G | 页内查找 / 查找下一处 |
 | Ctrl+P | 打印当前页 |
 | Ctrl+J | 打开下载内容 |
 | Ctrl+D | 收藏当前页 |

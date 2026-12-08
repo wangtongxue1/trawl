@@ -2876,16 +2876,22 @@ fn remove_history_entry(app: AppHandle, url: String) {
 
 #[tauri::command]
 #[cfg(desktop)]
-fn find_in_page(app: AppHandle, text: String) {
+fn find_in_page(app: AppHandle, text: String, backwards: Option<bool>) {
+    let text = text.trim().to_string();
     let state = app.state::<AppState>();
     let active = state.active_tab.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(id) = active {
         if let Some(wv) = app.get_webview(&id) {
+            if text.is_empty() {
+                let _ = wv.eval("(function(){var old=document.getElementById('__trawl_find_tip');if(old)old.remove();window.getSelection&&window.getSelection().removeAllRanges();})()");
+                return;
+            }
+            let backwards = backwards.unwrap_or(false);
             // 用 JSON 序列化转义，换行/引号/控制字符都不会破坏注入脚本
             let escaped = serde_json::to_string(&text).unwrap_or_else(|_| "\"\"".to_string());
             let js = format!(
-                "(function(){{var ok=window.find({},false,true,true);var tip=document.getElementById('__trawl_find_tip');if(!ok){{if(!tip){{tip=document.createElement('div');tip.id='__trawl_find_tip';tip.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font:13px sans-serif';document.body.appendChild(tip);}}tip.textContent='元搜：没有找到更多匹配';clearTimeout(window.__trawl_find_t);window.__trawl_find_t=setTimeout(function(){{tip.remove();}},1800);}}else if(tip){{tip.remove();}}}})()",
-                escaped
+                "(function(){{var old=document.getElementById('__trawl_find_tip');if(old){{old.remove();}}var ok=window.find({},false,{},true);var tip=document.getElementById('__trawl_find_tip');if(!ok){{if(!tip){{tip=document.createElement('div');tip.id='__trawl_find_tip';tip.style.cssText='position:fixed;right:18px;bottom:18px;z-index:2147483647;background:#1f2937;color:#fff;padding:8px 14px;border-radius:8px;font:13px sans-serif';document.body.appendChild(tip);}}tip.textContent='元搜：没有找到更多匹配';clearTimeout(window.__trawl_find_t);window.__trawl_find_t=setTimeout(function(){{tip.remove();}},1800);}}else if(tip){{tip.remove();}}}})()",
+                escaped, backwards
             );
             let _ = wv.eval(&js);
         }
@@ -6832,7 +6838,7 @@ const MOD_ALT_NR: u32 = 0x0001 | 0x4000;
 const MOD_CTRL_NR: u32 = 0x0002 | 0x4000;
 const MOD_CTRL_SHIFT_NR: u32 = 0x0002 | 0x0004 | 0x4000;
 
-const HOTKEYS: [(i32, u32, u32); 21] = [
+const HOTKEYS: [(i32, u32, u32); 24] = [
     (1, MOD_CTRL_NR, b'T' as u32),
     (2, MOD_CTRL_NR, b'H' as u32),
     (3, MOD_CTRL_NR, b'F' as u32),
@@ -6857,6 +6863,9 @@ const HOTKEYS: [(i32, u32, u32); 21] = [
     (19, MOD_CTRL_SHIFT_NR, b'L' as u32),
     (20, 0, 0x7A), // VK_F11 全屏切换（无修饰键）
     (21, 0, 0x7B), // VK_F12 开发者工具（无修饰键）
+    (22, MOD_CTRL_SHIFT_NR, b'N' as u32), // Ctrl+Shift+N 新建无痕窗口
+    (23, MOD_CTRL_NR, b'G' as u32),       // Ctrl+G 查找下一处
+    (24, MOD_CTRL_SHIFT_NR, b'I' as u32), // Ctrl+Shift+I 开发者工具
 ];
 
 /// 非 Windows 平台：热键依赖 Win32 RegisterHotKey，暂不提供
@@ -6935,6 +6944,9 @@ fn start_global_hotkeys(app: AppHandle) {
                         19 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "tablist" })); }
                         20 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "fullscreen" })); }
                         21 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "devtools" })); }
+                        22 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "incognito" })); }
+                        23 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "find_next" })); }
+                        24 => { let _ = app.emit_to(CHROME_LABEL, "shortcut", serde_json::json!({ "what": "devtools" })); }
                         _ => {}
                     }
                 }

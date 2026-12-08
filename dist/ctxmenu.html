@@ -247,7 +247,7 @@ async function pick(action) {
   try { await invoke('ctxmenu_pick', { action }); } catch (_) {}
 }
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') invoke('close_overlay').catch(() => {}); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') invoke('close_overlay', { kind: 'ctx' }).catch(() => {}); });
 
 (async () => {
   tryTheme();

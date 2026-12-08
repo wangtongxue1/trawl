@@ -723,7 +723,7 @@ function render() {
 
 function hideContextMenu() {
   ctxActions.clear();   // 菜单关闭后本轮动作闭包不再需要，及时释放
-  invoke('close_overlay').catch(() => {});
+  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
 }
 
 /**
@@ -734,8 +734,7 @@ function hideContextMenu() {
 let ctxSeq = 0;
 const ctxActions = new Map();
 function openCtxMenuAt(x, y, items, width = 196) {
-  // 同时只有一个菜单：打开新的前清掉上一轮未消费的动作闭包，避免 Map 无限增长
-  ctxActions.clear();
+  const stale = [...ctxActions.keys()];
   const payload = [];
   for (const it of items) {
     const key = `a${++ctxSeq}`;
@@ -760,6 +759,11 @@ function openCtxMenuAt(x, y, items, width = 196) {
   if (py + approx > window.innerHeight - 8) py = Math.max(4, py - approx);
   invoke('open_ctxmenu', { x: Math.max(0, Math.round(px)), y: Math.round(py), width, items: payload })
     .catch((err) => reportError(`open_ctxmenu FAILED: ${String(err)}`));
+  setTimeout(() => {
+    for (const key of stale) {
+      if (!payload.some((item) => item.action === key)) ctxActions.delete(key);
+    }
+  }, 0);
 }
 function openCtxMenu(e, items, width = 196) {
   openCtxMenuAt(e.clientX, e.clientY, items, width);
@@ -1102,7 +1106,7 @@ function commitAddress() {
   const v = address.value.trim();
   endEdit();
   address.blur();
-  invoke('close_overlay').catch(() => {});
+  invoke('close_overlay', { kind: 'quickbar' }).catch(() => {});
   if (v) invoke('navigate', { input: v })
     .then(() => navPush(state.activeTab, v))
     .catch((err) => {
@@ -1115,7 +1119,7 @@ function commitAddress() {
 function cancelEdit() {
   endEdit();
   address.blur();
-  invoke('close_overlay').catch(() => {});
+  invoke('close_overlay', { kind: 'quickbar' }).catch(() => {});
 }
 
 // 回车 / Esc 统一在 document 层处理（见下方 keydown），
@@ -1250,7 +1254,7 @@ document.addEventListener('mousedown', (e) => {
   if (editing) endEdit();                                  // 其它任何位置：立即退出并恢复原样
   if (e.target.closest('#btn-more') ||
       e.target.closest('#btn-tablist') || e.target.closest('#ws-pill')) return;
-  invoke('close_overlay').catch(() => {});
+  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
 });
 
 // 点到页面区时事件落在标签页 webview 上，chrome 根本收不到 mousedown，
@@ -1290,7 +1294,7 @@ listen('favicon', (ev) => {
 // 不依赖 window blur —— 点页面时 chrome 常常不会真的失焦。
 listen('page-pressed', () => {
   if (editing) endEdit();
-  invoke('close_overlay').catch(() => {});
+  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
 });
 
 /* ==================== 内置插件（扩展程序页）联动 ==================== */
@@ -1569,7 +1573,7 @@ document.addEventListener('keydown', (e) => {
         try { window.__TAURI__.event.emit('quickbar-key', 'Enter'); } catch (_) {}
         endEdit();
         address.blur();
-        invoke('close_overlay').catch(() => {});
+        invoke('close_overlay', { kind: 'quickbar' }).catch(() => {});
         return;
       }
       commitAddress();

@@ -274,7 +274,7 @@ function render() {
     el.onclick = async () => {
       try { await invoke('navigate', { input: it.url }); }
       catch (err) { qbToast('打开失败，请重试'); }
-      invoke('close_overlay').catch(() => {});
+      invoke('close_overlay', { kind: 'quickbar' }).catch(() => {});
     };
     // 键盘激活（Enter/Space）
     el.addEventListener('keydown', (ev) => {

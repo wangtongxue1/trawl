@@ -167,7 +167,7 @@ try {
 
 const { invoke } = window.__TAURI__.core;
 const $ = (s) => document.querySelector(s);
-const close = () => invoke('close_overlay').catch(() => {});
+const close = () => invoke('close_overlay', { kind: 'tablist' }).catch(() => {});
 
 // 自绘确认弹窗（替代原生 window.confirm），返回 Promise<boolean>
 function askConfirm(msg) {

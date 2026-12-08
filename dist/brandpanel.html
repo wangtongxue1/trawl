@@ -221,7 +221,7 @@ try {
 const core = window.__TAURI__.core;
 const invoke = (cmd, args) => core.invoke(cmd, args || {});
 const $ = (s) => document.querySelector(s);
-const close = () => invoke('close_overlay').catch(() => {});
+const close = () => invoke('close_overlay', { kind: 'brandpanel' }).catch(() => {});
 // 面板动作反馈：面板随即关闭，本浮层里的提示看不到——发给 chrome 的 ext-toast（P2-U4）
 function panelToast(msg) {
   try { window.__TAURI__.event.emit('ext-toast', msg); } catch {}

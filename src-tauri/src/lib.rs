@@ -124,6 +124,7 @@ struct CtxMenuItem {
 }
 
 /// 当前浮层（find / history / bookmarks / palette / downloads / quickbar）
+#[derive(Clone)]
 struct OverlayState {
     label: String,
     kind: String,
@@ -131,6 +132,69 @@ struct OverlayState {
     y: f64,
     w: f64,
     height: f64,
+    generation: u64,
+    focus_owner: Option<String>,
+}
+
+/// 浮层生命周期策略：同类型替换、异类型共存、父级打开时关闭子级。
+#[derive(Clone, Copy)]
+enum OverlayLifetime {
+    Modal,
+    Transient,
+    Inline,
+    Nested,
+}
+
+impl OverlayLifetime {
+    fn for_kind(kind: &str) -> Self {
+        match kind {
+            "find" | "site" | "history" | "bookmarks" | "palette" | "downloads" | "tablist"
+            | "brandpanel" => Self::Modal,
+            "ctx" => Self::Transient,
+            "quickbar" | "menu" => Self::Inline,
+            _ => Self::Nested,
+        }
+    }
+
+    fn closes_descendants(self) -> bool {
+        matches!(self, Self::Modal | Self::Transient)
+    }
+}
+
+/// 按 kind/label 管理浮层栈、generation 和父子关系。
+#[derive(Default)]
+struct OverlayRegistry {
+    stack: Vec<OverlayState>,
+    next_generation: u64,
+}
+
+impl OverlayRegistry {
+    fn by_label(&self, label: &str) -> Option<&OverlayState> {
+        self.stack.iter().find(|item| item.label == label)
+    }
+
+    fn by_kind(&self, kind: &str) -> Option<&OverlayState> {
+        self.stack.iter().rev().find(|item| item.kind == kind)
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
+    }
+
+    fn is_current(&self, label: &str, generation: u64) -> bool {
+        self.by_label(label)
+            .is_some_and(|item| item.generation == generation)
+    }
+
+    fn register(&mut self, item: OverlayState) {
+        self.stack.retain(|existing| existing.label != item.label);
+        self.stack.push(item);
+    }
+
+    fn clear(&mut self) -> Vec<OverlayState> {
+        std::mem::take(&mut self.stack)
+    }
 }
 
 struct Workspace {
@@ -521,7 +585,7 @@ struct AppState {
     bounds_cache: Mutex<std::collections::HashMap<String, tauri::Rect>>,
     history: Mutex<Vec<HistoryEntry>>,
     downloads: Mutex<Vec<DownloadInfo>>,
-    overlay: Mutex<Option<OverlayState>>,
+    overlay: Mutex<OverlayRegistry>,
     /// 通用右键菜单（ctxmenu.html）当前要显示的项
     ctx_items: Mutex<Vec<CtxMenuItem>>,
     /// 上次落盘时间，用于把高频状态变化节流成「最多每 2 秒写一次」
@@ -572,7 +636,7 @@ impl Default for AppState {
             bounds_cache: Mutex::new(std::collections::HashMap::new()),
             history: Mutex::new(Vec::new()),
             downloads: Mutex::new(Vec::new()),
-            overlay: Mutex::new(None),
+            overlay: Mutex::new(OverlayRegistry::default()),
             ctx_items: Mutex::new(Vec::new()),
             last_save: Mutex::new(None),
             settings: Mutex::new(Settings::default()),
@@ -2713,7 +2777,7 @@ fn activate_tab(app: AppHandle, id: String) {
     let state = app.state::<AppState>();
     *state.active_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
     refresh_view(&app);
-    spawn_create(&app, |app| close_overlay_inner(app));
+    spawn_create(&app, |app| close_all_overlays(app));
     push_state(&app);
 }
 
@@ -3134,7 +3198,7 @@ fn show_find_result(app: AppHandle, result: serde_json::Value) {
         let label = {
             let state = app2.state::<AppState>();
             let guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
-            guard.as_ref().filter(|o| o.kind == "find").map(|o| o.label.clone())
+            guard.by_kind("find").map(|o| o.label.clone())
         };
         if let Some(label) = label {
             let _ = app2.emit_to(&label, "find-result", result);
@@ -5496,20 +5560,77 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
 }
 
 #[cfg(desktop)]
-fn close_overlay_inner(app: &AppHandle) {
-    let state = app.state::<AppState>();
-    let info = state.overlay.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(info) = info {
-        if let Some(wv) = app.get_webview(&info.label) {
-            // 预热浮层（地址栏建议 / 更多菜单）不销毁，只隐藏：
-            // 销毁后下次打开又要新建 webview，期间会抢焦点并把正在输入的
-            // IME 组合串整段丢掉，而且有明显延迟。
-            if is_warm_kind(&info.kind) {
-                let _ = wv.hide();
-            } else {
-                let _ = wv.close();
-            }
+fn dismiss_overlay_item(app: &AppHandle, item: OverlayState) {
+    if let Some(wv) = app.get_webview(&item.label) {
+        if is_warm_kind(&item.kind) {
+            let _ = wv.hide();
+        } else {
+            let _ = wv.close();
         }
+    }
+    app.state::<AppState>()
+        .visible_webviews
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&item.label);
+}
+
+/// 按 kind 或 label 关闭指定浮层；无参数时关闭栈顶。
+/// 同类型多次打开只保留最新 generation，子浮层在父级关闭时一并收起。
+#[cfg(desktop)]
+fn close_overlay_target(app: &AppHandle, kind: Option<&str>, label: Option<&str>) {
+    let state = app.state::<AppState>();
+    let (target, descendants) = {
+        let mut registry = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+        let target = match (label, kind) {
+            (Some(label), _) => registry
+                .stack
+                .iter()
+                .rposition(|item| item.label == label)
+                .map(|position| (position, registry.stack[position].clone())),
+            (_, Some(kind)) => registry
+                .stack
+                .iter()
+                .rposition(|item| item.kind == kind)
+                .map(|position| (position, registry.stack[position].clone())),
+            _ => registry
+                .stack
+                .len()
+                .checked_sub(1)
+                .map(|position| (position, registry.stack[position].clone())),
+        };
+        let Some((position, item)) = target else { return };
+        let descendants = if OverlayLifetime::for_kind(&item.kind).closes_descendants() {
+            let rest = registry.stack.split_off(position + 1);
+            rest
+        } else {
+            Vec::new()
+        };
+        registry.stack.truncate(position + 1);
+        registry.stack.remove(position);
+        debug_log(&format!(
+            "overlay-close kind={} label={} generation={}",
+            item.kind, item.label, item.generation
+        ));
+        (item, descendants)
+    };
+    let mut to_dismiss = descendants;
+    to_dismiss.push(target);
+    for item in to_dismiss {
+        dismiss_overlay_item(app, item);
+    }
+}
+
+#[cfg(desktop)]
+fn close_all_overlays(app: &AppHandle) {
+    let items = app
+        .state::<AppState>()
+        .overlay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear();
+    for item in items {
+        dismiss_overlay_item(app, item);
     }
 }
 
@@ -5583,19 +5704,8 @@ fn show_warm(app: &AppHandle, kind: &str, x: f64, y: f64, w: f64, h: f64) -> boo
     let label = warm_label(kind);
     let Some(wv) = app.get_webview(&label) else { return false };
     let state = app.state::<AppState>();
-    // 先把当前浮层收掉（可能是别类型的，比如标签列表）
-    let prev = state.overlay.lock().unwrap_or_else(|e| e.into_inner()).take();
-    if let Some(prev) = prev {
-        if prev.label != label {
-            if let Some(pwv) = app.get_webview(&prev.label) {
-                if is_warm_kind(&prev.kind) {
-                    let _ = pwv.hide();
-                } else {
-                    let _ = pwv.close();
-                }
-            }
-        }
-    }
+    // 同类型替换，异类型保留；预热浮层不与菜单/右键菜单互相顶掉。
+    close_overlay_target(app, None, Some(&label));
     let _ = wv.set_bounds(tauri::Rect {
         position: LogicalPosition::new(x, y).into(),
         size: LogicalSize::new(w, h).into(),
@@ -5604,38 +5714,89 @@ fn show_warm(app: &AppHandle, kind: &str, x: f64, y: f64, w: f64, h: f64) -> boo
     // 预热浮层是在标签页 webview 之前建的，z 序在下面，会被页面盖住；
     // set_bounds 用的是 SWP_NOZORDER，改不动层级。reparent 到同一个父窗口
     // 相当于再 SetParent 一次，能把它提到兄弟窗口最上层。
-    if let Some(win) = app.get_window("main") {
-        let _ = wv.reparent(&win);
-        // reparent 之后位置可能被重置，再定位一次
-        let _ = wv.set_bounds(tauri::Rect {
-            position: LogicalPosition::new(x, y).into(),
-            size: LogicalSize::new(w, h).into(),
+    let (generation, focus_owner) = {
+        let mut registry = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+        let generation = registry.next_generation();
+        let focus_owner = registry
+            .stack
+            .iter()
+            .find(|item| item.kind == "ctx" || item.kind == "menu")
+            .and_then(|item| item.focus_owner.clone());
+        registry.register(OverlayState {
+            label: label.clone(),
+            kind: kind.to_string(),
+            x,
+            y,
+            w,
+            height: h,
+            generation,
+            focus_owner: focus_owner.clone(),
         });
-    }
-    *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(OverlayState {
+        (generation, focus_owner)
+    };
+    debug_log(&format!(
+        "overlay-open kind={} label={} generation={} owner={:?}",
+        kind, label, generation, focus_owner
+    ));
+    // 让页面重新量一次内容高度 / 刷新一遍数据（预热时拿到的是旧快照）
+    let _ = app.emit_to(&label, "warm-shown", ());
+    // show() 会让新窗口拿走键盘焦点（chrome 收到 blur，地址输入框掉焦，
+    // 用户接着打字/回车就全落空），所以显示之后要把焦点还回去。
+    let app2 = app.clone();
+    let owner = focus_owner.clone().unwrap_or_else(|| CHROME_LABEL.to_string());
+    std::thread::spawn(move || {
+        let generation_snapshot = generation;
+        for delay in [50_u64, 160] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let current = {
+                let app_state = app2.state::<AppState>();
+                let registry = app_state
+                    .overlay
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner());
+                registry.is_current(&label, generation_snapshot)
+            };
+            if !current { return; }
+            if let Some(ui) = app2.get_webview(&owner) {
+                let _ = ui.set_focus();
+            }
+        }
+        let _ = app2.emit_to(CHROME_LABEL, "refocus", ());
+    });
+    true
+}
+
+#[cfg(desktop)]
+fn take_focus_owner(app: &AppHandle) -> Option<String> {
+    app.state::<AppState>()
+        .overlay
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .stack
+        .last()
+        .and_then(|item| item.focus_owner.clone())
+}
+
+#[cfg(desktop)]
+fn register_popup(app: &AppHandle, label: String, kind: &str, x: f64, y: f64, w: f64, h: f64, focus_owner: Option<String>) -> u64 {
+    let state = app.state::<AppState>();
+    let mut registry = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+    let generation = registry.next_generation();
+    registry.register(OverlayState {
         label: label.clone(),
         kind: kind.to_string(),
         x,
         y,
         w,
         height: h,
+        generation,
+        focus_owner,
     });
-    // 让页面重新量一次内容高度 / 刷新一遍数据（预热时拿到的是旧快照）
-    let _ = app.emit_to(&label, "warm-shown", ());
-    // show() 会让新窗口拿走键盘焦点（chrome 收到 blur，地址输入框掉焦，
-    // 用户接着打字/回车就全落空），所以显示之后要把焦点还回去。
-    let app2 = app.clone();
-    std::thread::spawn(move || {
-        for delay in [50_u64, 160] {
-            std::thread::sleep(std::time::Duration::from_millis(delay));
-            if let Some(ui) = app2.get_webview(CHROME_LABEL) {
-                let _ = ui.set_focus();
-            }
-        }
-        // 再让 chrome 把 DOM 焦点放回地址输入框
-        let _ = app2.emit_to(CHROME_LABEL, "refocus", ());
-    });
-    true
+    debug_log(&format!(
+        "overlay-open kind={} label={} generation={}",
+        kind, label, generation
+    ));
+    generation
 }
 
 /// 关闭某个 webview。
@@ -5671,8 +5832,9 @@ fn create_popup(
     kind: &str,
     focus: bool,
 ) {
-    close_overlay_inner(app);
-    let state = app.state::<AppState>();
+    let (x, y, w, h) = constrain_popup_rect(app, x, y, w, h);
+    close_overlay_target(app, Some(kind), None);
+    let focus_owner = take_focus_owner(app);
     let Some(window) = app.get_window("main") else { return };
     // 标签唯一：旧浮层是异步销毁的，复用同名 label 会和它撞车导致创建失败
     let label = gen_id(&format!("overlay-{}", kind));
@@ -5703,10 +5865,30 @@ fn create_popup(
             let _ = wv.set_focus();
         } else {
             let app2 = app.clone();
+            let owner = focus_owner.clone().unwrap_or_else(|| CHROME_LABEL.to_string());
+            let label2 = label.clone();
             std::thread::spawn(move || {
+                let generation = {
+                    let app_state = app2.state::<AppState>();
+                    let registry = app_state
+                        .overlay
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    registry.by_label(&label2).map(|item| item.generation)
+                };
+                let Some(generation) = generation else { return };
                 for delay in [70_u64, 180, 340] {
                     std::thread::sleep(std::time::Duration::from_millis(delay));
-                    if let Some(ui) = app2.get_webview(CHROME_LABEL) {
+                    let current = {
+                        let app_state = app2.state::<AppState>();
+                        let registry = app_state
+                            .overlay
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        registry.is_current(&label2, generation)
+                    };
+                    if !current { return; }
+                    if let Some(ui) = app2.get_webview(&owner) {
                         let _ = ui.set_focus();
                     }
                 }
@@ -5714,14 +5896,7 @@ fn create_popup(
             });
         }
     }
-    *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = Some(OverlayState {
-        label,
-        kind: kind.to_string(),
-        x,
-        y,
-        w,
-        height: h,
-    });
+    register_popup(app, label, kind, x, y, w, h, focus_owner);
 }
 
 /// 居中面板（历史 / 书签 / 下载 / 命令面板）
@@ -5762,6 +5937,23 @@ fn popup_max_h(app: &AppHandle, y: f64) -> f64 {
     (wh - y - 6.0).max(120.0)
 }
 
+/// 统一的浮层定位：输入期望矩形，输出受窗口约束且不越界的命中区域。
+#[cfg(desktop)]
+fn constrain_popup_rect(app: &AppHandle, x: f64, y: f64, w: f64, h: f64) -> (f64, f64, f64, f64) {
+    let (_, wh) = window_logical_size(app);
+    let cw = {
+        let state = app.state::<AppState>();
+        let layout = *state.layout.lock().unwrap_or_else(|e| e.into_inner());
+        layout.2
+    };
+    let max_width = if cw > 0.0 { cw } else { 1920.0 };
+    let ww = w.clamp(120.0, max_width.max(120.0));
+    let px = x.clamp(0.0, (max_width - ww).max(0.0));
+    let py = y.max(0.0);
+    let ph = h.clamp(56.0, (wh - py - 6.0).max(120.0));
+    (px, py, ww, ph)
+}
+
 /// 「更多」下拉菜单：贴着触发按钮向下展开，尺寸由 chrome 侧给出
 #[tauri::command]
 #[cfg(desktop)]
@@ -5788,11 +5980,10 @@ fn open_brandpanel(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
         .overlay
         .lock()
         .unwrap()
-        .as_ref()
-        .map(|i| i.kind == "brandpanel")
-        .unwrap_or(false);
+        .by_kind("brandpanel")
+        .is_some();
     if is_open {
-        spawn_create(&app, |app| close_overlay_inner(app));
+        spawn_create(&app, |app| close_overlay_target(app, Some("brandpanel"), None));
         return;
     }
     spawn_create(&app, move |app| {
@@ -5813,11 +6004,10 @@ fn open_tablist(app: AppHandle) {
             .overlay
             .lock()
             .unwrap()
-            .as_ref()
-            .map(|i| i.kind == "tablist")
-            .unwrap_or(false);
+            .by_kind("tablist")
+            .is_some();
         if already_open {
-            close_overlay_inner(app);
+            close_overlay_target(app, Some("tablist"), None);
             return;
         }
         let (x, y, w, h) = { *state.layout.lock().unwrap_or_else(|e| e.into_inner()) };
@@ -5865,10 +6055,7 @@ fn push_suggest(app: AppHandle, q: String) {
     let state = app.state::<AppState>();
     let label = {
         let guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_ref() {
-            Some(i) if i.kind == "quickbar" => Some(i.label.clone()),
-            _ => None,
-        }
+        guard.by_kind("quickbar").map(|i| i.label.clone())
     };
     if let Some(label) = label {
         let _ = app.emit_to(label, "suggest", q);
@@ -5889,8 +6076,8 @@ fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
     // 拿 to_logical(1.0) 转一次再当 Logical 用，尺寸会越改越偏。
     let target = {
         let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
-        match guard.as_mut() {
-            Some(i) if i.label == me => {
+        match guard.stack.iter_mut().rev().find(|i| i.label == me) {
+            Some(i) => {
                 i.height = h;
                 Some((i.x, i.y, i.w, i.kind.clone()))
             }
@@ -5907,29 +6094,40 @@ fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
         };
         y = cy + (ch * 0.03).max(12.0);
         let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(i) = guard.as_mut() {
-            if i.label == me { i.y = y; }
+        if let Some(i) = guard.stack.iter_mut().rev().find(|i| i.label == me) {
+            i.y = y;
         }
     }
     // 钳制到窗口内：超出窗口底边的部分既看不到也滚不到
-    let h_fit = h.min(popup_max_h(&app, y));
+    let (x_fit, y_fit, w_fit, h_fit) = constrain_popup_rect(&app, x, y, w, h);
     let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = guard.as_mut() {
-        if i.label == me { i.height = h_fit; }
+    if let Some(i) = guard.stack.iter_mut().rev().find(|i| i.label == me) {
+        i.x = x_fit;
+        i.y = y_fit;
+        i.w = w_fit;
+        i.height = h_fit;
     }
     drop(guard);
     if let Some(wv) = app.get_webview(&me) {
         let _ = wv.set_bounds(tauri::Rect {
-            position: LogicalPosition::new(x, y).into(),
-            size: LogicalSize::new(w, h_fit).into(),
+            position: LogicalPosition::new(x_fit, y_fit).into(),
+            size: LogicalSize::new(w_fit, h_fit).into(),
         });
     }
 }
 
 #[tauri::command]
 #[cfg(desktop)]
-fn close_overlay(app: AppHandle) {
-    spawn_create(&app, |app| close_overlay_inner(app));
+fn close_overlay(app: AppHandle, kind: Option<String>, label: Option<String>) {
+    spawn_create(&app, move |app| {
+        close_overlay_target(app, kind.as_deref(), label.as_deref())
+    });
+}
+
+#[tauri::command]
+#[cfg(desktop)]
+fn dismiss_overlay(app: AppHandle, kind: String) {
+    spawn_create(&app, move |app| close_overlay_target(app, Some(&kind), None));
 }
 
 #[tauri::command]
@@ -5985,28 +6183,24 @@ fn get_ctxmenu(state: State<'_, AppState>) -> Vec<CtxMenuItem> {
 #[tauri::command]
 #[cfg(desktop)]
 fn ctxmenu_pick(app: AppHandle, action: String) {
-    // 记录当前浮层：如果前端在 ctx-action 回调里开了子菜单，overlay.label 会变，
-    // 这时排队在后面的 close 就不能把刚弹出的子菜单关掉。
     let state = app.state::<AppState>();
-    let cur = state
+    let current = state
         .overlay
         .lock()
         .unwrap()
-        .as_ref()
-        .map(|i| i.label.clone());
+        .by_kind("ctx")
+        .map(|i| (i.label.clone(), i.generation));
+    let Some((label, generation)) = current else { return };
     let _ = app.emit_to(CHROME_LABEL, "ctx-action", action);
     spawn_create(&app, move |app| {
-        let st = app.state::<AppState>();
-        let still = st
+        let still_current = app
+            .state::<AppState>()
             .overlay
             .lock()
-            .unwrap()
-            .as_ref()
-            .map(|i| i.label.clone());
-        // 若 chrome 在回调里开了新浮层（如"管理全部书签"），overlay.label 已变，不关新浮层；
-        // 否则关掉当前 ctx 菜单。create_popup 自身也会关旧浮层，两处幂等。
-        if still == cur {
-            close_overlay_inner(app);
+            .unwrap_or_else(|e| e.into_inner())
+            .is_current(&label, generation);
+        if still_current {
+            close_overlay_target(app, None, Some(&label));
         }
     });
 }
@@ -7534,6 +7728,7 @@ fn desktop_run() {
             emit_shortcut,
             ui_action,
             close_overlay,
+            dismiss_overlay,
             open_quickbar,
             open_menu,
             open_brandpanel,
@@ -7728,25 +7923,31 @@ fn desktop_run() {
                         show_active_tab(&app, &state);
                     }
 
-                    // 浮层跟随窗口：地址栏浮层位置依赖 chrome 布局，直接关掉
+                    // 浮层跟随窗口：按注册表逐项重算锚点，不再只处理栈顶一项。
                     let info = state
                         .overlay
                         .lock()
-                        .unwrap()
-                        .as_ref()
-                        .map(|i| (i.label.clone(), i.kind.clone()));
-                    if let Some((label, kind)) = info {
-                        if kind == "quickbar" {
-                            close_webview_later(&app, label);
-                            *state.overlay.lock().unwrap_or_else(|e| e.into_inner()) = None;
-                        } else {
-                            let (ox, oy, ow, oh) = overlay_rect(&state, &kind);
-                            if let Some(wv) = app.get_webview(&label) {
-                                let _ = wv.set_bounds(tauri::Rect {
-                                    position: LogicalPosition::new(ox, oy).into(),
-                                    size: LogicalSize::new(ow, oh).into(),
-                                });
-                            }
+                        .unwrap_or_else(|e| e.into_inner())
+                        .stack
+                        .iter()
+                        .map(|i| (i.label.clone(), i.kind.clone(), i.w, i.height))
+                        .collect::<Vec<_>>();
+                    for (label, kind, width, height) in info {
+                        let (ox, oy, ow, oh) = overlay_rect(&state, &kind);
+                        let (ox, oy, ow, oh) = constrain_popup_rect(&app, ox, oy, ow, oh.min(height));
+                        let registry = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(item) = registry.stack.iter().rev().find(|item| item.label == label) {
+                            let generation = item.generation;
+                            debug_log(&format!(
+                                "overlay-resize kind={} label={} generation={} rect={},{},{},{}",
+                                kind, label, generation, ox, oy, ow, oh
+                            ));
+                        }
+                        if let Some(wv) = app.get_webview(&label) {
+                            let _ = wv.set_bounds(tauri::Rect {
+                                position: LogicalPosition::new(ox, oy).into(),
+                                size: LogicalSize::new(ow.max(width), oh).into(),
+                            });
                         }
                     }
                 }

@@ -519,13 +519,14 @@ function toast(msg) {
   t._tm = setTimeout(() => { t.style.opacity = '0'; }, 2200);
 }
 
-const closeOverlay = () => invoke('close_overlay').catch(() => {});
+const overlayAction = new URLSearchParams(location.search).get('action') || 'history';
+const closeOverlay = () => invoke('close_overlay', { kind: overlayAction }).catch(() => {});
 $('#panel-close').onclick = closeOverlay;
 $('#find-close').onclick = closeOverlay;
 
 document.addEventListener('keydown', (e) => {
-  // askConfirm 打开时 Esc 只关对话框（其自身监听已处理），不关整个浮层
-  if (document.getElementById('ask-confirm-mask')) {
+  // 确认框/输入框打开时 Esc 只关对话框（其自身监听处理），不关整个浮层
+  if (document.getElementById('ask-confirm-mask') || document.getElementById('ask-prompt-mask')) {
     if (e.key === 'Escape') e.preventDefault();
     return;
   }

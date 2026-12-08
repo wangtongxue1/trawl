@@ -182,7 +182,7 @@ try {
 // 降级兜底：非 tauri 环境（预览/测试）也能渲染菜单结构，不会白屏
 const __tauri = window.__TAURI__ || {};
 const { invoke = () => Promise.reject(new Error('no tauri')) } = __tauri.core || {};
-const close = () => invoke('close_overlay').catch(() => {});
+const close = () => invoke('close_overlay', { kind: 'menu' }).catch(() => {});
 // 先执行动作再关浮层：先 close 会让紧随其后的 IPC 丢失。
 const runOverlay = (cmd, args) => { invoke(cmd, args || {}).catch(() => {}); };
 const runLocal = async (cmd, args) => { try { await invoke(cmd, args || {}); } catch {} close(); };

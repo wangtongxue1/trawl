@@ -650,7 +650,7 @@ fn apply_internal_csp(request: &http::Request<Vec<u8>>, response: &mut http::Res
     let is_internal = match uri.scheme_str() {
         Some("tauri") => true,
         // Windows 内置页走 http://tauri.localhost/，绝不拦截任意远程 http(s) 资源。
-        Some("http") => uri.host_str() == Some("tauri.localhost"),
+        Some("http") => uri.host() == Some("tauri.localhost"),
         _ => false,
     };
     if !is_internal { return; }
@@ -1518,7 +1518,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
     let builder = WebviewBuilder::new(&label, target)
         .data_directory(webview_data_dir())
         .background_color(bg)
-        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
+        .on_web_resource_request(|request, response| apply_internal_csp(&request, response))
         // 页面被点一下要通知 chrome（见 PAGE_BRIDGE 注释）
         .initialization_script(PAGE_BRIDGE);
     let builder = builder.on_document_title_changed(move |wv, title| {
@@ -1615,7 +1615,7 @@ fn spawn_tab_webview(app: &AppHandle, id: &str, url: &str) -> Result<(), String>
                 let destination = destination
                     .file_name()
                     .map(|name| dir.join(name))
-                    .unwrap_or(destination);
+                    .unwrap_or_else(|| destination.to_path_buf());
                 // 记录创建与 id 生成统一放到 spawn_download：进度按 id 定位，
                 // 同 URL 并发下载互不覆盖（不再按 url 反查/去重）。
                 spawn_download(app_dl.clone(), url.to_string(), destination.clone(), 0);
@@ -5173,7 +5173,7 @@ fn warm_popups(app: &AppHandle) {
         };
         let builder = WebviewBuilder::new(&label, WebviewUrl::App(warm_basis(kind).into()))
             .data_directory(webview_data_dir())
-            .on_web_resource_request(|request, response| apply_internal_csp(request, response))
+            .on_web_resource_request(|request, response| apply_internal_csp(&request, response))
             .focused(false)
             .transparent(true);
         if window
@@ -5295,7 +5295,7 @@ fn create_popup(
     let label = gen_id(&format!("overlay-{}", kind));
     let builder = WebviewBuilder::new(&label, WebviewUrl::External(versioned_url(&page).parse().expect("popup url")))
         .data_directory(webview_data_dir())
-        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
+        .on_web_resource_request(|request, response| apply_internal_csp(&request, response))
         // 关键：不传 focused(false) 时 wry 会对新建的 controller 调 MoveFocus，
         // 直接把焦点从地址栏抢走——正在输入的 IME 组合串会被整段丢弃，
         // 回车也会落到浮层上（表现为「输完网址按回车没反应」）。
@@ -6398,7 +6398,7 @@ fn export_backup(app: AppHandle, include_passwords: Option<bool>) -> Result<Stri
     let st: tauri::State<'_, AppState> = app.state::<AppState>();
     if include_passwords == Some(true) && !pw_recently_verified(&app) {
         debug_log("导出备份被拒绝：包含密码但近期未通过本机身份验证");
-        return Err("需要重新验证本机身份后才能导出密码".into_owned());
+        return Err("需要重新验证本机身份后才能导出密码".to_owned());
     }
     let payload = BackupPayload {
         version: 1,
@@ -7281,7 +7281,7 @@ fn desktop_run() {
                         WebviewUrl::External(versioned_url("index.html").parse().expect("chrome url")),
                     )
                         .data_directory(webview_data_dir())
-                        .on_web_resource_request(|request, response| apply_internal_csp(request, response))
+                        .on_web_resource_request(|request, response| apply_internal_csp(&request, response))
                         // 启动瞬间 chrome 底色：避免窗口先闪一帧黑/白
                         .background_color(tauri::window::Color(0xf5, 0xf7, 0xf9, 0xff)),
                     tauri::PhysicalPosition::new(0, 0),

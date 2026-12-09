@@ -61,7 +61,7 @@
 ## 发版结果（2026-12-09 最终）
 
 - `v0.11.4` 已在本地提交：`849cfcb chore: release v0.11.4`；其前两个修复提交为 `fa72615 fix: restore chrome-style overlay layering` 和 `05621e0 fix: fit address bar suggestions to content`。
-- 远端 `main` 先通过 GitHub API 更新到 `849cfcbc1ba06b8509de942034e62a8e11e381e4`（当时 `git` 直连 `github.com` 被连接重置），随后用 `HTTP/1.1` 推送文档提交，最终远端 `main` 与本地同为 `dbbeb9a6954cd349ad1b346cb873ae1f7f2bcc7a`；远端 tag `v0.11.4` 仍指向 `849cfcbc1ba06b8509de942034e62a8e11e381e4`。
+- 远端 `main` 先通过 GitHub API 更新到 `849cfcbc1ba06b8509de942034e62a8e11e381e4`（当时 `git` 直连 `github.com` 被连接重置），随后用 `HTTP/1.1` 推送报告文档提交；最终远端 `main` 与本地一致，`v0.11.4` tag 仍指向 `849cfcbc1ba06b8509de942034e62a8e11e381e4`。
 - Release workflow `Release Trawl` 运行 `48199631188` 已成功完成：Windows 与 macOS 两个 job 均通过。
 - `v0.11.4` 已从 draft 发布为 public Release：`https://github.com/wangtongxue1/trawl/releases/tag/v0.11.4`，`draft=false`、`prerelease=false`。
 - 公开 releases API 可见 4 个产物：`Trawl_0.11.4_x64-setup.exe`、`Trawl-0.11.4-windows-x64-portable.zip`、`Trawl_0.11.4_x64.dmg`、`Trawl_0.11.4_aarch64.dmg`。

@@ -6029,7 +6029,7 @@ fn show_warm(app: &AppHandle, kind: &str, x: f64, y: f64, w: f64, h: f64) -> boo
         kind, label, generation, focus_owner
     ));
     // 让页面重新量一次内容高度 / 刷新一遍数据（预热时拿到的是旧快照）
-    let _ = app.emit_to(&label, "warm-shown", ());
+    let _ = app.emit_to(&label, "warm-shown", generation);
     // show() 会让新窗口拿走键盘焦点（chrome 收到 blur，地址输入框掉焦，
     // 用户接着打字/回车就全落空），所以显示之后要把焦点还回去。
     let app2 = app.clone();
@@ -6359,7 +6359,7 @@ fn push_suggest(app: AppHandle, q: String) {
 /// 浮层自己报告需要多高（地址栏建议条数变化时）
 #[tauri::command]
 #[cfg(desktop)]
-fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
+fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64, generation: Option<u64>) {
     let h = height.clamp(56.0, 480.0);
     let state = app.state::<AppState>();
     // 只改「调用者自己」的窗口：预热浮层是常驻的，它在后台加载/渲染时也会
@@ -6371,7 +6371,7 @@ fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
     let target = {
         let mut guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
         match guard.stack.iter_mut().rev().find(|i| i.label == me) {
-            Some(i) => {
+            Some(i) if generation.is_none_or(|value| value == i.generation) => {
                 i.height = h;
                 Some((i.x, i.y, i.w, i.kind.clone()))
             }

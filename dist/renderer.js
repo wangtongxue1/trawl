@@ -1099,6 +1099,7 @@ function endEdit() {
   qbShown = false;
   clearInterval(editPoll);
   addrHint.classList.add('hidden');
+  invoke('close_overlay', { kind: 'quickbar' }).catch(() => {});
   // 退出编辑态要彻底回到「隐藏时」的样子：恢复精简地址、清掉选区、放开焦点
   address.value = displayUrl(activeTab());
   try { address.setSelectionRange(0, 0); } catch (_) {}

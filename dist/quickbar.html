@@ -29,7 +29,7 @@
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html, body {
   background: transparent;
-  height: auto;
+  width: 100%; height: auto;
   overflow: hidden;
   font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
   color: var(--text);
@@ -38,6 +38,7 @@ html, body {
 .card {
   /* 自动高度：真实高度由 JS 量出来再回传给 Rust 调整浮层窗口，
      否则窗口按最大值建出来，下方会留一块透明但吃点击的区域 */
+  width: 100%;
   display: flex; flex-direction: column;
   background: var(--panel);
   border: 1px solid var(--border);
@@ -163,12 +164,21 @@ let history = [];
 let bookmarks = [];
 let q = '';
 let sel = -1;   // 键盘选中项下标（-1 = 无选中，回车直接搜索）
+let shownGeneration = null;
 
 // 选中态同步给 chrome（地址栏回车时判断「打开选中项」还是「直接搜索」）
 function emitSel() {
   try { window.__TAURI__.event.emit('quickbar-sel', sel); } catch {}
 }
 function itemEls() { return [...document.querySelectorAll('#list .item')]; }
+function reportHeight() {
+  const card = document.querySelector('.card');
+  if (!card) return;
+  const height = Math.ceil(card.getBoundingClientRect().height);
+  const args = { height };
+  if (shownGeneration !== null) args.generation = shownGeneration;
+  invoke('resize_overlay', args).catch(() => {});
+}
 function setSel(i) {
   const els = itemEls();
   if (!els.length) { sel = -1; emitSel(); return; }
@@ -213,7 +223,6 @@ function render() {
     seen.add(h.url);
     if (pool.length > 200) break;
   }
-
   let list = pool;
   if (kw) {
     list = pool.filter(x => (x.title || '').toLowerCase().includes(kw) || x.url.toLowerCase().includes(kw));
@@ -290,8 +299,7 @@ let fitTimer = null;
 function fitHeight() {
   clearTimeout(fitTimer);
   fitTimer = setTimeout(() => {
-    const h = Math.ceil(document.querySelector('.card').getBoundingClientRect().height);
-    invoke('resize_overlay', { height: h }).catch(() => {});
+    reportHeight();
   }, 30);
 }
 
@@ -303,7 +311,8 @@ listen('suggest', (ev) => {
 // 预热浮层复用：每次重新显示都回到「最近访问」并刷新一遍书签/历史快照，
 // 否则第二次打开看到的是上次的搜索词和陈旧数据。
 // 刚 show 出来时视口还是上一次的尺寸，等一下再量高度。
-listen('warm-shown', () => {
+listen('warm-shown', (ev) => {
+  shownGeneration = typeof ev.payload === 'number' ? ev.payload : null;
   q = '';
   setTimeout(() => { refresh().then(render); }, 90);
 });

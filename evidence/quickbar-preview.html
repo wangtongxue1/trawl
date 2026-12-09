@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>地址栏建议浮层验证</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: #eef1f5; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .address { width: 720px; height: 44px; margin: 0 auto 8px; padding: 0 16px; display: flex; align-items: center; border: 1px solid #d7dce3; border-radius: 999px; background: #fff; color: #667085; font-size: 13px; }
+  .wrap { position: relative; width: 720px; margin: 0 auto; }
+  .frame { width: 100%; height: 300px; border: 2px dashed #ef4444; background: #fff; }
+  .card { position: absolute; left: 6px; top: 4px; width: calc(100% - 12px); border: 1px solid #e1e5ea; border-radius: 12px; background: #fff; box-shadow: 0 6px 20px rgba(16,24,40,.12); overflow: hidden; }
+  .cap { padding: 8px 14px 4px; font-size: 11px; color: #6b7785; }
+  .list { padding: 2px 6px 6px; }
+  .item { height: 34px; padding: 0 8px; display: flex; align-items: center; font-size: 12px; border-radius: 8px; }
+  .item:hover { background: rgba(17,24,39,.06); }
+  .foot { display: flex; gap: 12px; padding: 6px 14px; border-top: 1px solid #edf0f3; background: #f6f7f9; font-size: 11px; color: #6b7785; }
+  .foot .clear { margin-left: auto; }
+  .note { width: 720px; margin: 12px auto; font-size: 12px; color: #475467; line-height: 1.6; }
+</style>
+</head>
+<body>
+  <div class="address">🔵 搜索或输入网址</div>
+  <div class="wrap">
+    <div class="frame" id="frame"></div>
+    <div class="card" id="card">
+      <div class="cap">最近访问</div>
+      <div class="list" id="list"></div>
+      <div class="foot"><span>回车 直接搜索 / 打开选中项</span><span class="clear">清除历史</span><span>Esc 关闭</span></div>
+    </div>
+  </div>
+  <div class="note">红框是旧浮层窗口边界：修复前卡片只占上半部分，下方空白仍会拦截点击；修复后浮层高度按卡片内容回调收缩，红框应与白卡片齐平。</div>
+  <script>
+    const items = ['QQ','GitHub','chatterfly','我','windows11专业魔改版'];
+    const list = document.getElementById('list');
+    for (const name of items) {
+      const row = document.createElement('div');
+      row.className = 'item';
+      row.textContent = name;
+      list.appendChild(row);
+    }
+    function showAfter() {
+      const card = document.getElementById('card');
+      const frame = document.getElementById('frame');
+      frame.style.height = Math.ceil(card.getBoundingClientRect().height) + 'px';
+    }
+  </script>
+</body>
+</html>

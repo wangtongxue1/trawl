@@ -57,3 +57,13 @@
 - 未做 Tauri/WebView2 真实 GUI 的端到端手工回归；截图为 CDP 静态复现，仅用于验证尺寸、层级、遮罩和视觉结构。
 - 未发布新版安装包，也未把 draft Release 转为正式发布；`v0.11.2` 的公开发布状态仍需单独处理。
 - 工作区中存在本次热修复前已存在的未跟踪文件（如 `chrome-audit-evidence.txt`、旧 evidence 脚本和 `修复版-trawl.exe`），未纳入本次提交，也未删除或覆盖。
+
+## 发版结果（2026-12-09 最终）
+
+- `v0.11.4` 已在本地提交：`849cfcb chore: release v0.11.4`；其前两个修复提交为 `fa72615 fix: restore chrome-style overlay layering` 和 `05621e0 fix: fit address bar suggestions to content`。
+- 远端 `main` 已更新到 `849cfcbc1ba06b8509de942034e62a8e11e381e4`，远端 tag `v0.11.4` 指向同一提交；由于 `git` 直连 `github.com` 被连接重置，远端 `main` 通过 GitHub API 更新 ref。
+- Release workflow `Release Trawl` 运行 `48199631188` 已成功完成：Windows 与 macOS 两个 job 均通过。
+- `v0.11.4` 已从 draft 发布为 public Release：`https://github.com/wangtongxue1/trawl/releases/tag/v0.11.4`，`draft=false`、`prerelease=false`。
+- 公开 releases API 可见 4 个产物：`Trawl_0.11.4_x64-setup.exe`、`Trawl-0.11.4-windows-x64-portable.zip`、`Trawl_0.11.4_x64.dmg`、`Trawl_0.11.4_aarch64.dmg`。
+- 旧版本 `v0.11.2`、`v0.11.3` 的 draft Release 未改动；旧安装包未覆盖；未创建 PR。
+- 发版排查期间曾临时修改系统 `hosts` 文件以测试 GitHub IP，已恢复原内容并删除临时备份，最终系统文件无残留修改。

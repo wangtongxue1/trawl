@@ -114,6 +114,16 @@ html, body {
 .foot .clear-history.armed { color: var(--danger); font-weight: 600; }
 :root[data-theme="dark"] .foot kbd { background: #3a3f47; }
 .empty { padding: 18px; text-align: center; color: var(--text-dim); font-size: 12px; }
+.card.omnibox {
+  background: color-mix(in srgb, var(--panel) 96%, transparent);
+  backdrop-filter: blur(12px);
+  border-radius: 12px;
+}
+.card.omnibox .cap { color: var(--text-dim); }
+.card.omnibox .item .tag {
+  color: var(--accent-deep);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
 .qb-toast {
   position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
   background: rgba(20,26,33,.9); color: #fff;
@@ -127,7 +137,7 @@ html, body {
 <script src="skin.js"></script>
 </head>
 <body>
-<div class="card">
+<div class="card omnibox">
   <div class="cap" id="cap">最近访问</div>
   <div class="list" id="list"></div>
   <div class="foot"><span><kbd>回车</kbd> 直接搜索 / 打开选中项</span><span>点击结果打开</span><span class="clear-history" id="clear-history" role="button" tabindex="0" title="删除全部浏览历史">清除历史</span><span><kbd>Esc</kbd> 关闭</span></div>

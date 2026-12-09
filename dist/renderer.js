@@ -739,7 +739,7 @@ function openCtxMenu(e, items, width = 196) {
 }
 
 function closeContextMenuOnly() {
-  invoke('close_overlay', { kind: 'ctx' }).catch(() => {});
+  invoke('close_overlay').catch(() => {});
 }
 
 /**

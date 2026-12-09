@@ -47,6 +47,13 @@ body {
 }
 .card.bm-mode::-webkit-scrollbar { width: 7px; }
 .card.bm-mode::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+.card.bm-mode .sep { margin: 4px 6px; }
+.card.bm-mode .bm-ico.bm-folder-ico { position: relative; color: var(--accent); }
+.card.bm-mode .bm-ico.bm-folder-ico::before {
+  content: ''; position: absolute; inset: 3px;
+  border-radius: 4px; background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.card.bm-mode .bm-ico.bm-folder-ico svg { position: relative; }
 .item {
   display: flex; align-items: center; gap: 8px;
   min-height: 34px; padding: 0 10px;
@@ -117,6 +124,7 @@ body {
 const { invoke } = window.__TAURI__.core;
 const $ = (s) => document.querySelector(s);
 let items = [];
+let isBookmarkMenu = false;
 // 简洁线框文件夹图标（Edge 风格的克制感）
 const FOLDER_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
 
@@ -128,16 +136,16 @@ function tryTheme() {
 }
 
 function fit() {
-  // 书签下拉模式：高度由后端按项数设定（最多 520px），此处不覆盖，内部滚动即可
-  if (items.some((it) => it.header || it.kind)) return;
-  const h = Math.ceil($('#card').getBoundingClientRect().height) + 12;
+  // 书签下拉模式由 Rust 按项目数计算高度并限制 480px，此处只处理普通右键菜单。
+  if (isBookmarkMenu) return;
+  const h = Math.max(56, Math.ceil($('#card').getBoundingClientRect().height) + 12);
   invoke('resize_overlay', { height: h }).catch(() => {});
 }
 
 function render() {
   const card = $('#card');
   card.innerHTML = '';
-  const bmMode = items.some((it) => it.header || it.kind);
+  const bmMode = isBookmarkMenu;
   card.classList.toggle('bm-mode', bmMode);
   for (const it of items) {
     if (it.sep) {
@@ -247,11 +255,17 @@ async function pick(action) {
   try { await invoke('ctxmenu_pick', { action }); } catch (_) {}
 }
 
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') invoke('close_overlay', { kind: 'ctx' }).catch(() => {}); });
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  invoke('close_overlay', { kind: isBookmarkMenu ? 'bookmark-menu' : 'ctx' }).catch(() => {});
+});
 
 (async () => {
   tryTheme();
-  try { items = await invoke('get_ctxmenu'); } catch (_) {}
+  try {
+    items = await invoke('get_ctxmenu');
+    isBookmarkMenu = items.some((it) => it.header || it.kind);
+  } catch (_) {}
   render();
 })();
 </script>

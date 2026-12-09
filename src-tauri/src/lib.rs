@@ -143,6 +143,7 @@ enum OverlayLifetime {
     Transient,
     Inline,
     Nested,
+    BookmarkMenu,
 }
 
 impl OverlayLifetime {
@@ -151,6 +152,7 @@ impl OverlayLifetime {
             "find" | "site" | "history" | "bookmarks" | "palette" | "downloads" | "tablist"
             | "brandpanel" => Self::Modal,
             "ctx" => Self::Transient,
+            "bookmark-menu" => Self::BookmarkMenu,
             "quickbar" | "menu" => Self::Inline,
             _ => Self::Nested,
         }
@@ -161,7 +163,7 @@ impl OverlayLifetime {
     }
 
     fn closes_existing(self) -> bool {
-        matches!(self, Self::Modal | Self::Transient)
+        matches!(self, Self::Modal | Self::Transient | Self::BookmarkMenu)
     }
 }
 
@@ -5894,7 +5896,8 @@ fn close_overlay_target(app: &AppHandle, kind: Option<&str>, label: Option<&str>
                 .map(|position| (position, registry.stack[position].clone())),
         };
         let Some((position, item)) = target else { return };
-        let descendants = if OverlayLifetime::for_kind(&item.kind).closes_descendants() {
+        let lifetime = OverlayLifetime::for_kind(&item.kind);
+        let descendants = if lifetime.closes_descendants() || matches!(lifetime, OverlayLifetime::BookmarkMenu) {
             let rest = registry.stack.split_off(position + 1);
             rest
         } else {
@@ -6334,7 +6337,7 @@ fn open_quickbar(app: AppHandle, x: f64, y: f64, width: f64, height: f64) {
 #[cfg(desktop)]
 fn open_quickbar_inner(app: &AppHandle, x: f64, y: f64, width: f64, height: f64) {
     let ow = width.clamp(360.0, 900.0);
-    let oh = height.clamp(120.0, 460.0);
+    let oh = height.clamp(56.0, 460.0);
     if show_warm(app, "quickbar", x, y, ow, oh) {
         return;
     }
@@ -6446,11 +6449,7 @@ fn open_ctxmenu_inner(app: &AppHandle, x: f64, y: f64, width: f64, items: Vec<Ct
             + (items.iter().filter(|i| i.sep).count() as f64) * 9.0
             + 12.0
     };
-    let w = if is_bm {
-        width.clamp(200.0, 280.0)
-    } else {
-        width.clamp(168.0, 300.0)
-    };
+    let w = width.clamp(168.0, 320.0);
     create_popup(
         app,
         "ctxmenu.html".to_string(),
@@ -6458,7 +6457,7 @@ fn open_ctxmenu_inner(app: &AppHandle, x: f64, y: f64, width: f64, items: Vec<Ct
         y,
         w,
         h.min(480.0).max(60.0),
-        "ctx",
+        if is_bm { "bookmark-menu" } else { "ctx" },
         false,
     );
 }
@@ -6483,12 +6482,13 @@ fn get_ctxmenu(state: State<'_, AppState>) -> Vec<CtxMenuItem> {
 #[cfg(desktop)]
 fn ctxmenu_pick(app: AppHandle, action: String) {
     let state = app.state::<AppState>();
-    let current = state
-        .overlay
-        .lock()
-        .unwrap()
-        .by_kind("ctx")
-        .map(|i| (i.label.clone(), i.generation));
+    let current = {
+        let guard = state.overlay.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .by_kind("bookmark-menu")
+            .or_else(|| guard.by_kind("ctx"))
+            .map(|i| (i.label.clone(), i.generation))
+    };
     let Some((label, generation)) = current else { return };
     let _ = app.emit_to(CHROME_LABEL, "ctx-action", action);
     spawn_create(&app, move |app| {

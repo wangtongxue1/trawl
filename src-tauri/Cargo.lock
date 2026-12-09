@@ -4461,7 +4461,7 @@ dependencies = [
 
 [[package]]
 name = "trawl"
-version = "0.11.3"
+version = "0.11.4"
 dependencies = [
  "base64 0.22.1",
  "block2",

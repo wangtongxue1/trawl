@@ -159,6 +159,10 @@ impl OverlayLifetime {
     fn closes_descendants(self) -> bool {
         matches!(self, Self::Modal | Self::Transient)
     }
+
+    fn closes_existing(self) -> bool {
+        matches!(self, Self::Modal | Self::Transient)
+    }
 }
 
 /// 按 kind/label 管理浮层栈、generation 和父子关系。
@@ -5856,11 +5860,7 @@ fn overlay_rect(state: &AppState, kind: &str) -> (f64, f64, f64, f64) {
 #[cfg(desktop)]
 fn dismiss_overlay_item(app: &AppHandle, item: OverlayState) {
     if let Some(wv) = app.get_webview(&item.label) {
-        if is_warm_kind(&item.kind) {
-            let _ = wv.hide();
-        } else {
-            let _ = wv.close();
-        }
+        let _ = wv.close();
     }
     app.state::<AppState>()
         .visible_webviews
@@ -5938,10 +5938,6 @@ fn close_all_overlays(app: &AppHandle) {
 // 所以这两类浮层改成启动时创建好、平时隐藏，打开时只改 bounds + show。
 
 const WARM_KINDS: [&str; 2] = ["quickbar", "menu"];
-
-fn is_warm_kind(kind: &str) -> bool {
-    WARM_KINDS.contains(&kind)
-}
 
 fn warm_basis(kind: &str) -> &'static str {
     match kind {
@@ -6127,7 +6123,11 @@ fn create_popup(
     focus: bool,
 ) {
     let (x, y, w, h) = constrain_popup_rect(app, x, y, w, h);
-    close_overlay_target(app, Some(kind), None);
+    if OverlayLifetime::for_kind(kind).closes_existing() {
+        close_all_overlays(app);
+    } else {
+        close_overlay_target(app, Some(kind), None);
+    }
     let focus_owner = take_focus_owner(app);
     let Some(window) = app.get_window("main") else { return };
     // 标签唯一：旧浮层是异步销毁的，复用同名 label 会和它撞车导致创建失败
@@ -6360,7 +6360,7 @@ fn push_suggest(app: AppHandle, q: String) {
 #[tauri::command]
 #[cfg(desktop)]
 fn resize_overlay(webview: tauri::Webview, app: AppHandle, height: f64) {
-    let h = height.clamp(56.0, 780.0);
+    let h = height.clamp(56.0, 480.0);
     let state = app.state::<AppState>();
     // 只改「调用者自己」的窗口：预热浮层是常驻的，它在后台加载/渲染时也会
     // 回调一次 resize_overlay，如果按 state.overlay 去找目标，会把当前正在
@@ -6440,19 +6440,24 @@ fn open_ctxmenu_inner(app: &AppHandle, x: f64, y: f64, width: f64, items: Vec<Ct
         let rows = items.iter().filter(|i| !i.sep && !i.header).count() as f64;
         let seps = items.iter().filter(|i| i.sep).count() as f64;
         let header_h = if items.iter().any(|i| i.header) { 30.0 } else { 0.0 };
-        (rows * 32.0 + seps * 9.0 + header_h + 12.0).min(520.0).max(80.0)
+        (rows * 32.0 + seps * 9.0 + header_h + 12.0).min(480.0).max(80.0)
     } else {
         (items.iter().filter(|i| !i.sep).count() as f64) * 36.0
             + (items.iter().filter(|i| i.sep).count() as f64) * 9.0
             + 12.0
+    };
+    let w = if is_bm {
+        width.clamp(200.0, 280.0)
+    } else {
+        width.clamp(168.0, 300.0)
     };
     create_popup(
         app,
         "ctxmenu.html".to_string(),
         x,
         y,
-        width.max(168.0),
-        h.max(60.0),
+        w,
+        h.min(480.0).max(60.0),
         "ctx",
         false,
     );
@@ -8245,10 +8250,16 @@ fn desktop_run() {
                             ));
                         }
                         if let Some(wv) = app.get_webview(&label) {
-                            let _ = wv.set_bounds(tauri::Rect {
+                            let next = tauri::Rect {
                                 position: LogicalPosition::new(ox, oy).into(),
                                 size: LogicalSize::new(ow.max(width), oh).into(),
-                            });
+                            };
+                            let changed = wv.bounds().map(|old| {
+                                old.position != next.position || old.size != next.size
+                            }).unwrap_or(true);
+                            if changed {
+                                let _ = wv.set_bounds(next);
+                            }
                         }
                     }
                 }

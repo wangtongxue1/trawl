@@ -39,11 +39,11 @@ body {
 }
 /* ============ 书签下拉浮层：精致收藏夹面板 ============ */
 .card.bm-mode {
-  /* 铺满 webview：卡片外不留空隙，避免 WebView2 半透明底露灰边 */
-  width: 100vw; min-height: 100vh;
-  max-height: 100vh; overflow-y: auto; overflow-x: hidden;
-  border-radius: 0; border: none; box-shadow: none;
-  padding: 8px;
+  /* Chrome 风格：菜单本身就是一个有边界的下拉卡片，不铺满整个浮层 webview。 */
+  width: 100%; height: 100vh;
+  max-height: 480px; overflow-y: auto; overflow-x: hidden;
+  border-radius: 10px; border: 1px solid var(--border); box-shadow: var(--shadow-md);
+  padding: 6px;
 }
 .card.bm-mode::-webkit-scrollbar { width: 7px; }
 .card.bm-mode::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }

@@ -61,7 +61,7 @@
       okValue: true,
       cancelValue: false,
       hideCancel: false,
-    danger: false,
+      danger: false,
       focus: 'input',
       propagateEnter: false,
     }, options || {});
@@ -90,7 +90,6 @@
         finish(value) {
           if (item.finished) return;
           item.finished = true;
-          document.removeEventListener('keydown', trap, true);
           root.classList.add('hidden');
           root.style.display = '';
           if (ok) ok.onclick = null;
@@ -100,6 +99,11 @@
           if (item.input) item.input.onkeydown = null;
           const position = stack.indexOf(item);
           if (position >= 0) stack.splice(position, 1);
+          if (stack.length) {
+            document.addEventListener('keydown', trap, true);
+          } else {
+            document.removeEventListener('keydown', trap, true);
+          }
           const previous = current();
           if (previous) {
             previous.restore?.focus?.();
@@ -141,6 +145,9 @@
       };
       root.onmousedown = outside;
       root.onclick = outside;
+      if (stack.length) {
+        document.removeEventListener('keydown', trap, true);
+      }
       stack.push(item);
       document.addEventListener('keydown', trap, true);
       setTimeout(() => {

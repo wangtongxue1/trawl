@@ -21,6 +21,14 @@ const reportError = (msg) => { try { core.invoke('debug_msg', { msg }); } catch 
 window.addEventListener('error', (e) => reportError(`ERR ${e.message} @${e.filename}:${e.lineno}`));
 window.addEventListener('unhandledrejection', (e) => reportError(`REJ ${String(e.reason)}`));
 
+const closeTopOverlay = () => {
+  if (window.DialogHost && window.DialogHost.depth > 0) {
+    window.DialogHost.closeCurrent();
+    return;
+  }
+  invoke('close_overlay').catch(() => {});
+};
+
 // P1-6 无障碍：纯图标按钮用 title 补 aria-label（显式可访问名）
 document.querySelectorAll('#chrome button[title]').forEach((b) => {
   if (!b.hasAttribute('aria-label')) b.setAttribute('aria-label', b.getAttribute('title') || '');
@@ -515,7 +523,7 @@ function bmMenuItems(node, depth = 0, parentNode = null) {
 // 在锚点下方打开目录浮层（x/y 为屏幕坐标；子菜单沿用它并逐层错开）
 function openBmFolderPop(node, anchorRect, depth = 0, parentNode = null) {
   const items = bmMenuItems(node, depth, parentNode);
-  const w = 236;
+  const w = 240;
   // 深层菜单不再逐层右移累积（会跑出屏幕），最多错开 2 层
   const shift = Math.min(depth, 2);
   const x = (anchorRect ? anchorRect.left : 120) + shift * 14;
@@ -723,7 +731,15 @@ function render() {
 
 function hideContextMenu() {
   ctxActions.clear();   // 菜单关闭后本轮动作闭包不再需要，及时释放
-  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
+  closeContextMenuOnly();
+}
+
+function openCtxMenu(e, items, width = 196) {
+  openCtxMenuAt(e.clientX, e.clientY, items, width);
+}
+
+function closeContextMenuOnly() {
+  invoke('close_overlay', { kind: 'ctx' }).catch(() => {});
 }
 
 /**
@@ -734,6 +750,7 @@ function hideContextMenu() {
 let ctxSeq = 0;
 const ctxActions = new Map();
 function openCtxMenuAt(x, y, items, width = 196) {
+  if (window.DialogHost && window.DialogHost.depth > 0) return;
   const stale = [...ctxActions.keys()];
   const payload = [];
   for (const it of items) {
@@ -765,10 +782,6 @@ function openCtxMenuAt(x, y, items, width = 196) {
     }
   }, 0);
 }
-function openCtxMenu(e, items, width = 196) {
-  openCtxMenuAt(e.clientX, e.clientY, items, width);
-}
-
 // 浮层点击后回传动作标识
 listen('ctx-action', (ev) => {
   const key = typeof ev.payload === 'string' ? ev.payload : (ev.payload && ev.payload.action);
@@ -1254,7 +1267,7 @@ document.addEventListener('mousedown', (e) => {
   if (editing) endEdit();                                  // 其它任何位置：立即退出并恢复原样
   if (e.target.closest('#btn-more') ||
       e.target.closest('#btn-tablist') || e.target.closest('#ws-pill')) return;
-  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
+  closeContextMenuOnly();
 });
 
 // 点到页面区时事件落在标签页 webview 上，chrome 根本收不到 mousedown，
@@ -1294,7 +1307,7 @@ listen('favicon', (ev) => {
 // 不依赖 window blur —— 点页面时 chrome 常常不会真的失焦。
 listen('page-pressed', () => {
   if (editing) endEdit();
-  invoke('dismiss_overlay', { kind: 'ctx' }).catch(() => {});
+  closeContextMenuOnly();
 });
 
 /* ==================== 内置插件（扩展程序页）联动 ==================== */
@@ -1349,6 +1362,7 @@ function askBox(opts) {
   const o = Object.assign({ title: '确认', msg: '', okText: '确定', input: false, value: '' }, opts || {});
   const api = window.DialogHost;
   if (!api) return Promise.resolve(o.input ? null : false);
+  closeContextMenuOnly();
   return api.open({
     title: o.title,
     message: o.msg,
@@ -1590,8 +1604,7 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault();
       return;
     }
-    hideContextMenu();
-    invoke('close_overlay').catch(() => {});
+    closeTopOverlay();
     // 多选态下 Esc 先清空选择并给出可见反馈，而不是静默清掉
     if (selectedTabs.size) {
       selectedTabs.clear();

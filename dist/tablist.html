@@ -145,14 +145,14 @@ body {
 </head>
 <body>
 
-<div id="ask-overlay-mask" class="hidden" style="position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;z-index:9999">
-  <div id="ask-overlay-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-overlay-title" style="background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:12px;padding:18px 20px;min-width:280px;max-width:320px;font-size:13px;line-height:1.6;box-shadow:0 12px 40px rgba(0,0,0,.35)">
+<div id="ask-overlay-mask" class="hidden" style="position:fixed;inset:0;background:rgba(15,22,30,.45);display:flex;align-items:center;justify-content:center;z-index:9999">
+  <div id="ask-overlay-dialog" role="dialog" aria-modal="true" aria-labelledby="ask-overlay-title" style="background:var(--panel,#fff);color:var(--text,#1f2937);border:1px solid var(--border,#dde3ea);border-radius:12px;padding:18px 20px;width:min(360px,90vw);font-size:13px;line-height:1.6;box-shadow:0 12px 40px rgba(0,0,0,.35)">
     <div id="ask-overlay-title" style="margin-bottom:10px;font-weight:600">确认</div>
     <div id="ask-overlay-msg"></div>
-    <input id="ask-overlay-input" class="hidden" type="text" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid #374151;background:#111827;color:#e5e7eb;font-size:13px;outline:none">
+    <input id="ask-overlay-input" class="hidden" type="text" autocomplete="off" style="width:100%;box-sizing:border-box;padding:8px 10px;border-radius:8px;border:1px solid var(--border,#dde3ea);background:var(--bg,#f6f7f9);color:var(--text,#1f2937);font-size:13px;outline:none">
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
-      <button id="ask-overlay-cancel" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid #374151;background:transparent;color:#e5e7eb;cursor:pointer">取消</button>
-      <button id="ask-overlay-ok" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid #374151;background:var(--accent-deep, #0b8f66);color:#fff;cursor:pointer">确定</button>
+      <button id="ask-overlay-cancel" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid var(--border,#dde3ea);background:transparent;color:var(--text,#1f2937);cursor:pointer">取消</button>
+      <button id="ask-overlay-ok" type="button" style="padding:6px 14px;border-radius:8px;border:1px solid var(--accent-deep,#0b8f66);background:var(--accent-deep,#0b8f66);color:#fff;cursor:pointer">确定</button>
     </div>
   </div>
 </div>
